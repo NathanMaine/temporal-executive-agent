@@ -144,6 +144,10 @@ def _replace_files(contents: Dict[Path, str]) -> None:
             temp.unlink(missing_ok=True)
 
 
+def output_paths(out_dir: Path) -> tuple[Path, Path]:
+    return out_dir / "state.json", out_dir / "plan.md"
+
+
 def write_plan(
     tasks: List[Dict[str, Any]], out_dir: Path, input_warnings: Sequence[str] = ()
 ) -> tuple[Path, Path]:
@@ -158,7 +162,7 @@ def write_plan(
         "tasks": tasks,
         "warnings": warnings,
     }
-    state_path = out_dir / "state.json"
+    state_path, plan_path = output_paths(out_dir)
 
     plan_lines = ["# Plan", ""]
     for idx, task in enumerate(tasks, start=1):
@@ -176,6 +180,5 @@ def write_plan(
         plan_lines += ["", "## Warnings", ""]
         plan_lines += [f"- {warning}" for warning in warnings]
 
-    plan_path = out_dir / "plan.md"
     _replace_files({state_path: json.dumps(state, indent=2), plan_path: "\n".join(plan_lines)})
     return state_path, plan_path

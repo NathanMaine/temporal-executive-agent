@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 from .loader import load_tasks
-from .planner import dependency_warnings, sequence_tasks, write_plan
+from .planner import dependency_warnings, output_paths, sequence_tasks, write_plan
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -26,6 +26,10 @@ def main(argv: list[str] | None = None) -> int:
         try:
             input_warnings: list[str] = []
             ordered = sequence_tasks(load_tasks(args.tasks, input_warnings))
+            for path in output_paths(args.out):
+                if path.exists() and path.samefile(args.tasks):
+                    print(f"tea: error: {args.tasks}: would be overwritten by {path}; use another --out", file=sys.stderr)
+                    return 1
             state_path, plan_path = write_plan(ordered, args.out, input_warnings)
         except OSError as exc:  # message already names the path
             print(f"tea: error: {exc}", file=sys.stderr)

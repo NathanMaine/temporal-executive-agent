@@ -563,3 +563,34 @@ def test_unknown_field_and_dependency_warnings_are_both_reported(tmp_path, capsy
     state, _ = _plan(tmp_path, [_task("a", "nope", note="x")])
     assert len(state["warnings"]) == 2
     assert capsys.readouterr().err.count("tea: warning: ") == 2
+
+
+# F17: the tool never overwrites its own input
+
+
+@pytest.mark.parametrize("name", ["state.json", "plan.md"])
+def test_input_inside_the_output_directory_is_not_overwritten(tmp_path, capsys, name):
+    tasks = tmp_path / name
+    tasks.write_text(json.dumps([_task("a")]), encoding="utf-8")
+    before = tasks.read_bytes()
+
+    assert main(["plan", "--tasks", str(tasks), "--out", str(tmp_path)]) == 1
+
+    assert tasks.read_bytes() == before
+    assert [path.name for path in tmp_path.iterdir()] == [name]
+    err = capsys.readouterr().err
+    assert err.startswith("tea: error: ")
+    assert len(err.strip().splitlines()) == 1
+
+
+def test_output_linked_to_the_input_is_not_overwritten(tmp_path):
+    tasks = _write(tmp_path, [_task("a")])
+    before = tasks.read_bytes()
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "plan.md").symlink_to(tasks)
+
+    assert main(["plan", "--tasks", str(tasks), "--out", str(out)]) == 1
+
+    assert tasks.read_bytes() == before
+    assert not (out / "state.json").exists()
