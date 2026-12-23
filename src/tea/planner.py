@@ -8,7 +8,7 @@ import stat
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Sequence
 
 
 def _due_date_key(task: Dict[str, Any]):
@@ -144,11 +144,13 @@ def _replace_files(contents: Dict[Path, str]) -> None:
             temp.unlink(missing_ok=True)
 
 
-def write_plan(tasks: List[Dict[str, Any]], out_dir: Path) -> tuple[Path, Path]:
+def write_plan(
+    tasks: List[Dict[str, Any]], out_dir: Path, input_warnings: Sequence[str] = ()
+) -> tuple[Path, Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     run_id = str(uuid.uuid4())
     timestamp = datetime.now(timezone.utc).isoformat()
-    warnings = dependency_warnings(tasks)
+    warnings = [*input_warnings, *dependency_warnings(tasks)]
 
     state = {
         "run_id": run_id,

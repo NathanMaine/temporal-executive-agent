@@ -539,3 +539,27 @@ def test_make_explains_an_existing_venv_built_with_an_old_python(tmp_path):
 
     assert result.returncode != 0
     assert "Delete it and rerun" in result.stderr
+
+
+# F8: fields the tool does not understand are never dropped silently
+
+
+def test_misspelled_field_is_warned_in_state_plan_and_stderr(tmp_path, capsys):
+    state, plan = _plan(
+        tmp_path,
+        [{"id": "deploy", "depends_on": ["build"]}, {"id": "build"}],
+    )
+    assert state["warnings"] == ["ignored unknown field 'depends_on' in task 1"]
+    assert state["warnings"][0] in plan
+    assert state["warnings"][0] in capsys.readouterr().err
+
+
+def test_an_unknown_field_is_reported_once_with_its_spread(tmp_path):
+    state, _ = _plan(tmp_path, [{"id": "a"}, {"id": "b", "priority": 1}, {"id": "c", "priority": 2}])
+    assert state["warnings"] == ["ignored unknown field 'priority' in task 2 and 1 more"]
+
+
+def test_unknown_field_and_dependency_warnings_are_both_reported(tmp_path, capsys):
+    state, _ = _plan(tmp_path, [_task("a", "nope", note="x")])
+    assert len(state["warnings"]) == 2
+    assert capsys.readouterr().err.count("tea: warning: ") == 2
