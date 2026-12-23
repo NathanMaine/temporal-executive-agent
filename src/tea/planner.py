@@ -3,12 +3,19 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shutil
 import stat
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Sequence
+# Line breaks and other control characters would let task text forge plan entries.
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
+
+
+def _one_line(text: str) -> str:
+    return _CONTROL.sub(" ", text)
 
 
 def _due_date_key(task: Dict[str, Any]):
@@ -144,11 +151,17 @@ def _replace_files(contents: Dict[Path, str]) -> None:
             temp.unlink(missing_ok=True)
 
 
-def write_plan(tasks: List[Dict[str, Any]], out_dir: Path) -> tuple[Path, Path]:
+def output_paths(out_dir: Path) -> tuple[Path, Path]:
+    return out_dir / "state.json", out_dir / "plan.md"
+
+
+def write_plan(
+    tasks: List[Dict[str, Any]], out_dir: Path, input_warnings: Sequence[str] = ()
+) -> tuple[Path, Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     run_id = str(uuid.uuid4())
     timestamp = datetime.now(timezone.utc).isoformat()
-    warnings = dependency_warnings(tasks)
+    warnings = [*input_warnings, *dependency_warnings(tasks)]
 
     state = {
         "run_id": run_id,
@@ -156,7 +169,7 @@ def write_plan(tasks: List[Dict[str, Any]], out_dir: Path) -> tuple[Path, Path]:
         "tasks": tasks,
         "warnings": warnings,
     }
-    state_path = out_dir / "state.json"
+    state_path, plan_path = output_paths(out_dir)
 
     plan_lines = ["# Plan", ""]
     for idx, task in enumerate(tasks, start=1):
@@ -166,14 +179,13 @@ def write_plan(tasks: List[Dict[str, Any]], out_dir: Path) -> tuple[Path, Path]:
         if due:
             meta.append(f"due {due}")
         if deps:
-            meta.append(f"after {', '.join(deps)}")
+            meta.append(f"after {_one_line(', '.join(deps))}")
         suffix = f" ({'; '.join(meta)})" if meta else ""
-        plan_lines.append(f"{idx}. {task.get('title')} {suffix}".rstrip())
+        plan_lines.append(f"{idx}. {_one_line(task['title'])} {suffix}".rstrip())
 
     if warnings:
         plan_lines += ["", "## Warnings", ""]
         plan_lines += [f"- {warning}" for warning in warnings]
 
-    plan_path = out_dir / "plan.md"
     _replace_files({state_path: json.dumps(state, indent=2), plan_path: "\n".join(plan_lines)})
     return state_path, plan_path

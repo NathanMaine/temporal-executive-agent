@@ -9,6 +9,21 @@ from typing import Any, Dict, List
 # Planner ordering compares due dates as strings, so only zero-padded ISO forms
 # are safe: a "Z" suffix is fine, numeric UTC offsets are not.
 _DUE_DATE = re.compile(r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.(\d{3}|\d{6}))?)?Z?)?", re.ASCII)
+_FIELDS = ("id", "title", "due_date", "dependencies")
+
+
+def _unknown_field_warnings(data: List[Dict[str, Any]]) -> List[str]:
+    """One warning per unrecognised field name, so a typo never passes silently."""
+    found: Dict[str, List[int]] = {}
+    for idx, task in enumerate(data, start=1):
+        for field in task:
+            if field not in _FIELDS:
+                found.setdefault(field, []).append(idx)
+    warnings = []
+    for field, positions in found.items():
+        more = f" and {len(positions) - 1} more" if len(positions) > 1 else ""
+        warnings.append(f"ignored unknown field {field!r} in task {positions[0]}{more}")
+    return warnings
 
 
 def _parse_id(value: Any, idx: int, field: str) -> str:
@@ -55,11 +70,13 @@ def _parse_task(task: Any, idx: int) -> Dict[str, Any]:
     }
 
 
-def load_tasks(path: Path) -> List[Dict[str, Any]]:
+def load_tasks(path: Path, warnings: List[str] | None = None) -> List[Dict[str, Any]]:
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, list):
         raise ValueError("tasks file must be a list of tasks")
     tasks = [_parse_task(task, idx) for idx, task in enumerate(data, start=1)]
+    if warnings is not None:
+        warnings.extend(_unknown_field_warnings(data))
 
     taken: set[str] = set()
     for idx, task in enumerate(tasks, start=1):

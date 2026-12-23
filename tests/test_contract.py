@@ -539,3 +539,139 @@ def test_make_explains_an_existing_venv_built_with_an_old_python(tmp_path):
 
     assert result.returncode != 0
     assert "Delete it and rerun" in result.stderr
+
+
+# F8: fields the tool does not understand are never dropped silently
+
+
+def test_misspelled_field_is_warned_in_state_plan_and_stderr(tmp_path, capsys):
+    state, plan = _plan(
+        tmp_path,
+        [{"id": "deploy", "depends_on": ["build"]}, {"id": "build"}],
+    )
+    assert state["warnings"] == ["ignored unknown field 'depends_on' in task 1"]
+    assert state["warnings"][0] in plan
+    assert state["warnings"][0] in capsys.readouterr().err
+
+
+def test_an_unknown_field_is_reported_once_with_its_spread(tmp_path):
+    state, _ = _plan(
+        tmp_path, [{"id": "a"}, {"id": "b", "priority": 1}, {"id": "c", "priority": 2}]
+    )
+    assert state["warnings"] == [
+        "ignored unknown field 'priority' in task 2 and 1 more"
+    ]
+
+
+def test_unknown_field_and_dependency_warnings_are_both_reported(tmp_path, capsys):
+    state, _ = _plan(tmp_path, [_task("a", "nope", note="x")])
+    assert len(state["warnings"]) == 2
+    assert capsys.readouterr().err.count("tea: warning: ") == 2
+
+
+# F17: the tool never overwrites its own input
+
+
+@pytest.mark.parametrize("name", ["state.json", "plan.md"])
+def test_input_inside_the_output_directory_is_not_overwritten(tmp_path, capsys, name):
+    tasks = tmp_path / name
+    tasks.write_text(json.dumps([_task("a")]), encoding="utf-8")
+    before = tasks.read_bytes()
+
+    assert main(["plan", "--tasks", str(tasks), "--out", str(tmp_path)]) == 1
+
+    assert tasks.read_bytes() == before
+    assert [path.name for path in tmp_path.iterdir()] == [name]
+    err = capsys.readouterr().err
+    assert err.startswith("tea: error: ")
+    assert len(err.strip().splitlines()) == 1
+
+
+def test_out_path_through_a_missing_directory_does_not_overwrite_input(tmp_path):
+    tasks = tmp_path / "state.json"
+    tasks.write_text(json.dumps([_task("a")]), encoding="utf-8")
+    before = tasks.read_bytes()
+
+    assert (
+        main(["plan", "--tasks", str(tasks), "--out", str(tmp_path / "newdir" / "..")])
+        == 1
+    )
+
+    assert tasks.read_bytes() == before
+
+
+def test_output_link_through_a_missing_directory_does_not_overwrite_input(
+    tmp_path, capsys
+):
+    tasks = _write(tmp_path, [_task("a")])
+    before = tasks.read_bytes()
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "plan.md").symlink_to("../nope/../tasks.json")
+
+    assert main(["plan", "--tasks", str(tasks), "--out", str(out)]) == 1
+
+    assert tasks.read_bytes() == before
+    assert "is also an output file" in capsys.readouterr().err
+
+
+def test_output_linked_to_the_input_is_not_overwritten(tmp_path):
+    tasks = _write(tmp_path, [_task("a")])
+    before = tasks.read_bytes()
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "plan.md").symlink_to(tasks)
+
+    assert main(["plan", "--tasks", str(tasks), "--out", str(out)]) == 1
+
+    assert tasks.read_bytes() == before
+    assert not (out / "state.json").exists()
+
+
+# F9: task text cannot forge lines in plan.md
+
+_BREAKS = [
+    "\n",
+    "\r",
+    "\r\n",
+    "\x0b",
+    "\x0c",
+    "\x1c",
+    "\x1d",
+    "\x1e",
+    "\x1b",
+    "\x00",
+    "\t",
+    "\x7f",
+    "\x85",
+    "\u2028",
+    "\u2029",
+]
+
+
+@pytest.mark.parametrize("brk", _BREAKS, ids=[repr(b) for b in _BREAKS])
+def test_control_characters_cannot_add_lines_to_the_plan(tmp_path, brk):
+    title = f"Draft{brk}## Warnings"
+    dependency = f"x{brk}9. forged"
+    state, plan = _plan(
+        tmp_path,
+        [
+            {"id": dependency, "title": "X"},
+            {"id": "b", "title": title, "dependencies": [dependency]},
+        ],
+    )
+    assert plan.splitlines() == [
+        "# Plan",
+        "",
+        "1. X",
+        "2. Draft ## Warnings  (after x 9. forged)",
+    ]
+    assert state["tasks"][1]["title"] == title
+    assert state["tasks"][0]["id"] == dependency
+
+
+def test_unknown_field_name_cannot_add_lines_to_the_plan(tmp_path):
+    state, plan = _plan(tmp_path, [{"id": "a", "title": "A", "x\u2028## Forged": 1}])
+    assert (
+        len(plan.splitlines()) == 7
+    )  # heading, blank, task, blank, heading, blank, warning
