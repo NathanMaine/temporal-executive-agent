@@ -19,7 +19,7 @@ Finding IDs continue from them.
 
 - Every input task appears exactly once in `state.json` and `plan.md`; task text adds no line to `plan.md`.
 - No task precedes a prerequisite unless that is impossible, and then the output says so.
-- A reader of `plan.md` alone can tell which entry each dependency and warning refers to.
+- A reader of `plan.md` alone can tell which entry each dependency and warning refers to, for ids made of ordinary printable text (F29). A field warning lists up to ten tasks.
 
 ### b. Reliability and failure semantics
 
@@ -52,9 +52,9 @@ Line numbers refer to commit `816e556`.
 
 | ID | Severity | Status | Category | Location | Gap / Failure Mode | Proposed Fix | Verification Method |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| F27 | P1 | SELECTED | Explainability | `src/tea/planner.py:180-188` | `plan.md` refers to ids it never shows. The sample prints `after task-1, task-2`; `task-1` is entry 2, so a reader picks the wrong one. | Show each entry's id. | New tests |
-| F28 | P1 | SELECTED | Correctness | `src/tea/loader.py:19-30`, `:105` | The unknown-field warning says `in task 1`, meaning input position, under a list numbered by plan order. It points at a different task. | Name the task by id. | New tests |
-| F19 | P1 (was P2) | SELECTED | Silent failure | `src/tea/loader.py:80` | A repeated key keeps the last value. A second `"dependencies": []` erased the first and put `Deploy` before `Build`, exit 0, no warning. Same class as F8. | Warn for each repeated key; keep exit 0. | New tests |
+| F27 | P1 | COMPLETED | Explainability | `src/tea/planner.py:180-188` | `plan.md` refers to ids it never shows. The sample prints `after task-1, task-2`; `task-1` is entry 2, so a reader picks the wrong one. | Show each entry's id. | `pytest tests/test_contract.py` (F27 cases, red then green) |
+| F28 | P1 | COMPLETED | Correctness | `src/tea/loader.py:19-30`, `:105` | The unknown-field warning says `in task 1`, meaning input position, under a list numbered by plan order. It points at a different task. | Name the task by id. | `pytest tests/test_contract.py` (F28 cases, red then green) |
+| F19 | P1 (was P2) | COMPLETED | Silent failure | `src/tea/loader.py:80` | A repeated key keeps the last value. A second `"dependencies": []` erased the first and put `Deploy` before `Build`, exit 0, no warning. Same class as F8. | Warn for each repeated key; keep exit 0. | `pytest tests/test_contract.py` (F19 cases, red then green) |
 | F6 | P1 | OPEN DECISION | Intent gap | `src/tea/planner.py:156-197` | Replanning, deltas and history do not exist. README says so. | OD-1 | n/a |
 | F7 | P1 | OPEN DECISION | Scheduling policy | `src/tea/planner.py:23-26`, `:105-113` | Undated tasks go first; blockers do not inherit urgency. README documents this. | OD-2 | n/a |
 | F10 | P2 | DEFERRED | Performance | `src/tea/planner.py:105-113` | O(n^2). 5,000 independent tasks take 2.8s, 20,000 take 47s. | Kahn's algorithm with a heap. | Timing test |
@@ -72,17 +72,38 @@ Line numbers refer to commit `816e556`.
 | F24 | P3 | DEFERRED | Ordering | `src/tea/planner.py:23-26` | `09:30:00` sorts after `09:30`. | Normalise precision. | Unit test |
 | F25 | P3 | DEFERRED | Output | `src/tea/planner.py:188` | HTML in a title is written verbatim. | Escape `<`. | Unit test |
 | F26 | P3 | DEFERRED | Data loss | `src/tea/cli.py:34-39` | On macOS, `--tasks /dev/stdin` redirected from an output file is not detected. | Compare inodes. | Subprocess test |
+| F29 | P3 | DEFERRED | Explainability | `src/tea/planner.py` (`_plan_id`); `src/tea/loader.py` (warnings) | Ids with control characters, backslashes or non-breaking spaces print differently in entries and warnings; ids `a`, `b` and `a, b` make `after a, b` ambiguous. | Render ids one way everywhere. | Unit test |
 
 ## 4. Selected Single-Run Remediation Batch
 
 In order: F27, F28, F19. F10 stays P2: the slow sizes are far beyond the repo's sample use.
 
+An independent review of the batch found no P0/P1 defect. It did find that field warnings still hid all but one task, that a lone-surrogate id had stopped working, and that three broken variants of the repeated-key warning passed the tests. All are fixed.
+
 ## 5. Deferred Backlog and Open Product Questions
 
-Deferred: F10-F16, F20-F26.
+Deferred: F10-F16, F20-F26, F29.
 
 - **OD-1: replanning and deltas (F6).** Define what a delta contains, where history lives and how completion is expressed.
 - **OD-2: ordering policy (F7).** Recommendation: a task's effective due date is the earliest among its own and those of everything it blocks; tasks with none go last.
 - **OD-3: should warnings fail the run?** All warnings exit 0. A strict mode is a contract change.
 - **OD-4: numeric UTC offsets** are rejected because ordering compares strings.
 - **OD-6: date-only deadlines (F18).** Start or end of that day?
+
+## 6. Final Health vs Baseline
+
+| Check | Baseline `816e556` | Final |
+| --- | --- | --- |
+| Tests, Python 3.12.8 | 83 passed | 90 passed |
+| Tests, fresh copy, Python 3.11 and 3.10 | 83 passed | 90 passed |
+| `ruff check src tests` | pass | pass |
+| `mypy src` | 0 errors | 0 errors |
+| `ruff format --check` | 3 files | 3 files (same pre-existing three) |
+| Fresh clone: quickstart, `make venv install test run` | pass | pass |
+
+Local runs on macOS. CI runs when this branch is pushed or opened as a PR.
+
+## 7. Residual Risk
+
+- `plan.md` entries changed format: each now carries `id ...` inside the parentheses. Anything that parses `plan.md` needs checking; `state.json` is unchanged.
+- From earlier passes: the two outputs are replaced one at a time; a writable file in a read-only directory fails; custom extended attributes and hard links are not preserved; Windows is untested.
