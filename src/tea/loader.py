@@ -12,17 +12,17 @@ _DUE_DATE = re.compile(r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.(\d{3}|\d{6}
 _FIELDS = ("id", "title", "due_date", "dependencies")
 
 
-def _unknown_field_warnings(data: List[Dict[str, Any]]) -> List[str]:
+def _unknown_field_warnings(data: List[Dict[str, Any]], tasks: List[Dict[str, Any]]) -> List[str]:
     """One warning per unrecognised field name, so a typo never passes silently."""
-    found: Dict[str, List[int]] = {}
-    for idx, task in enumerate(data, start=1):
-        for field in task:
+    found: Dict[str, List[str]] = {}
+    for raw, task in zip(data, tasks):
+        for field in raw:
             if field not in _FIELDS:
-                found.setdefault(field, []).append(idx)
+                found.setdefault(field, []).append(task["id"])
     warnings = []
-    for field, positions in found.items():
-        more = f" and {len(positions) - 1} more" if len(positions) > 1 else ""
-        warnings.append(f"ignored unknown field {field!r} in task {positions[0]}{more}")
+    for field, ids in found.items():
+        more = f" and {len(ids) - 1} more" if len(ids) > 1 else ""
+        warnings.append(f"ignored unknown field {field!r} in task {ids[0]!r}{more}")
     return warnings
 
 
@@ -75,8 +75,6 @@ def load_tasks(path: Path, warnings: List[str] | None = None) -> List[Dict[str, 
     if not isinstance(data, list):
         raise ValueError("tasks file must be a list of tasks")
     tasks = [_parse_task(task, idx) for idx, task in enumerate(data, start=1)]
-    if warnings is not None:
-        warnings.extend(_unknown_field_warnings(data))
 
     taken: set[str] = set()
     for idx, task in enumerate(tasks, start=1):
@@ -101,4 +99,6 @@ def load_tasks(path: Path, warnings: List[str] | None = None) -> List[Dict[str, 
         while f"task-{number}" in taken:
             number += 1
         task["id"] = f"task-{number}"
+    if warnings is not None:  # after ids are assigned, so warnings can name them
+        warnings.extend(_unknown_field_warnings(data, tasks))
     return tasks

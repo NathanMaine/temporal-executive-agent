@@ -549,7 +549,7 @@ def test_misspelled_field_is_warned_in_state_plan_and_stderr(tmp_path, capsys):
         tmp_path,
         [{"id": "deploy", "depends_on": ["build"]}, {"id": "build"}],
     )
-    assert state["warnings"] == ["ignored unknown field 'depends_on' in task 1"]
+    assert state["warnings"] == ["ignored unknown field 'depends_on' in task 'deploy'"]
     assert state["warnings"][0] in plan
     assert state["warnings"][0] in capsys.readouterr().err
 
@@ -559,7 +559,7 @@ def test_an_unknown_field_is_reported_once_with_its_spread(tmp_path):
         tmp_path, [{"id": "a"}, {"id": "b", "priority": 1}, {"id": "c", "priority": 2}]
     )
     assert state["warnings"] == [
-        "ignored unknown field 'priority' in task 2 and 1 more"
+        "ignored unknown field 'priority' in task 'b' and 1 more"
     ]
 
 
@@ -694,3 +694,18 @@ def test_every_plan_entry_shows_its_id(tmp_path):
         "2. Draft  (id task-1; due 2025-01-05)",
         "3. Report  (id task-3; after task-1)",
     ]
+
+
+# F28: a warning names the task by the id the plan shows
+
+
+def test_unknown_field_warning_names_the_right_plan_entry(tmp_path):
+    state, plan = _plan(
+        tmp_path,
+        [
+            {"title": "Deploy", "depends_on": ["b"], "due_date": "2025-03-01"},
+            {"id": "b", "title": "Build", "due_date": "2025-01-01"},
+        ],
+    )
+    assert state["warnings"] == ["ignored unknown field 'depends_on' in task 'task-1'"]
+    assert "2. Deploy  (id task-1; due 2025-03-01)" in plan.splitlines()
