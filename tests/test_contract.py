@@ -196,3 +196,53 @@ def test_utf8_text_survives_an_ascii_locale(tmp_path):
 
     assert result.returncode == 0, result.stderr.decode(errors="replace")
     assert "Café ✓" in (out / "plan.md").read_text(encoding="utf-8")
+
+
+# F5: a failed write never damages the last good plan
+
+
+def _replan(tmp_path, payload):
+    out = tmp_path / "out"
+    return main(["plan", "--tasks", str(_write(tmp_path, payload)), "--out", str(out)]), out
+
+
+def test_failed_write_keeps_previous_outputs_and_leaves_no_temp_files(tmp_path):
+    _plan(tmp_path, [_task("a")])
+    out = tmp_path / "out"
+    before = {path.name: path.read_bytes() for path in out.iterdir()}
+
+    # A lone surrogate is valid JSON but cannot be encoded into plan.md.
+    tasks = tmp_path / "tasks.json"
+    tasks.write_text('[{"id": "a", "title": "\\ud800"}]', encoding="utf-8")
+
+    assert main(["plan", "--tasks", str(tasks), "--out", str(out)]) == 1
+    assert {path.name: path.read_bytes() for path in out.iterdir()} == before
+
+
+def test_rewrite_preserves_file_mode_and_symlinks(tmp_path):
+    real = tmp_path / "real-state.json"
+    real.write_text("{}", encoding="utf-8")
+    real.chmod(0o640)
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "state.json").symlink_to(real)
+
+    code, _ = _replan(tmp_path, [_task("a")])
+
+    assert code == 0
+    assert (out / "state.json").is_symlink()
+    assert json.loads(real.read_text(encoding="utf-8"))["tasks"][0]["id"] == "a"
+    assert real.stat().st_mode & 0o777 == 0o640
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a non-root POSIX user")
+def test_read_only_state_is_not_overwritten(tmp_path):
+    _plan(tmp_path, [_task("a")])
+    state = tmp_path / "out" / "state.json"
+    state.chmod(0o400)
+    before = state.read_bytes()
+
+    code, _ = _replan(tmp_path, [_task("b")])
+
+    assert code == 1
+    assert state.read_bytes() == before

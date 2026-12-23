@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -68,6 +70,33 @@ def sequence_tasks(tasks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return ordered
 
 
+def _replace_files(contents: Dict[Path, str]) -> None:
+    """Stage every file beside its target, then swap them all in.
+
+    Targets are untouched unless every file was staged successfully. The swaps
+    are atomic per file, not as a group.
+    """
+    staged: List[tuple[Path, Path]] = []
+    try:
+        for path, text in contents.items():
+            target = Path(os.path.realpath(path))  # write through symlinks
+            if target.exists() and not os.access(target, os.W_OK):
+                raise PermissionError(f"output file is read-only: {path}")
+            temp = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
+            staged.append((temp, target))
+            with temp.open("w", encoding="utf-8") as handle:
+                handle.write(text)
+                handle.flush()
+                os.fsync(handle.fileno())
+            if target.is_file():
+                shutil.copymode(target, temp)
+        for temp, target in staged:
+            os.replace(temp, target)
+    finally:
+        for temp, _ in staged:
+            temp.unlink(missing_ok=True)
+
+
 def write_plan(tasks: List[Dict[str, Any]], out_dir: Path) -> tuple[Path, Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     run_id = str(uuid.uuid4())
@@ -81,7 +110,6 @@ def write_plan(tasks: List[Dict[str, Any]], out_dir: Path) -> tuple[Path, Path]:
         "warnings": warnings,
     }
     state_path = out_dir / "state.json"
-    state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
 
     plan_lines = ["# Plan", ""]
     for idx, task in enumerate(tasks, start=1):
@@ -100,5 +128,5 @@ def write_plan(tasks: List[Dict[str, Any]], out_dir: Path) -> tuple[Path, Path]:
         plan_lines += [f"- {warning}" for warning in warnings]
 
     plan_path = out_dir / "plan.md"
-    plan_path.write_text("\n".join(plan_lines), encoding="utf-8")
+    _replace_files({state_path: json.dumps(state, indent=2), plan_path: "\n".join(plan_lines)})
     return state_path, plan_path
