@@ -1,15 +1,22 @@
-ROOT_DIR := $(abspath $(CURDIR)/..)
+PYTHON ?= python3
+VENV ?= .venv
+BIN := $(VENV)/bin
 
 .PHONY: venv install test run
 
-venv:
-	$(MAKE) -C $(ROOT_DIR) venv
+venv: $(BIN)/python
 
-install:
-	$(MAKE) -C $(ROOT_DIR) install
+$(BIN)/python:
+	$(PYTHON) -m venv $(VENV)
 
-test:
-	$(MAKE) -C $(ROOT_DIR) test
+install: $(VENV)/.installed
 
-run:
-	$(MAKE) -C $(ROOT_DIR) run-tea
+$(VENV)/.installed: pyproject.toml | $(BIN)/python
+	$(BIN)/python -m pip install -e ".[dev]"
+	touch $@
+
+test: install
+	$(BIN)/python -m pytest -q
+
+run: install
+	$(BIN)/python -m tea plan --tasks tasks/sample.json --out out
