@@ -549,7 +549,7 @@ def test_misspelled_field_is_warned_in_state_plan_and_stderr(tmp_path, capsys):
         tmp_path,
         [{"id": "deploy", "depends_on": ["build"]}, {"id": "build"}],
     )
-    assert state["warnings"] == ["ignored unknown field 'depends_on' in task 1"]
+    assert state["warnings"] == ["ignored unknown field 'depends_on' in task 'deploy'"]
     assert state["warnings"][0] in plan
     assert state["warnings"][0] in capsys.readouterr().err
 
@@ -558,9 +558,7 @@ def test_an_unknown_field_is_reported_once_with_its_spread(tmp_path):
     state, _ = _plan(
         tmp_path, [{"id": "a"}, {"id": "b", "priority": 1}, {"id": "c", "priority": 2}]
     )
-    assert state["warnings"] == [
-        "ignored unknown field 'priority' in task 2 and 1 more"
-    ]
+    assert state["warnings"] == ["ignored unknown field 'priority' in tasks 'b', 'c'"]
 
 
 def test_unknown_field_and_dependency_warnings_are_both_reported(tmp_path, capsys):
@@ -663,8 +661,8 @@ def test_control_characters_cannot_add_lines_to_the_plan(tmp_path, brk):
     assert plan.splitlines() == [
         "# Plan",
         "",
-        "1. X",
-        "2. Draft ## Warnings  (after x 9. forged)",
+        "1. X  (id x 9. forged)",
+        "2. Draft ## Warnings  (id b; after x 9. forged)",
     ]
     assert state["tasks"][1]["title"] == title
     assert state["tasks"][0]["id"] == dependency
@@ -675,3 +673,99 @@ def test_unknown_field_name_cannot_add_lines_to_the_plan(tmp_path):
     assert (
         len(plan.splitlines()) == 7
     )  # heading, blank, task, blank, heading, blank, warning
+
+
+# F27: plan.md alone identifies every task it refers to
+
+
+def test_every_plan_entry_shows_its_id(tmp_path):
+    _, plan = _plan(
+        tmp_path,
+        [
+            {"title": "Draft", "due_date": "2025-01-05"},
+            {"title": "Collect", "due_date": "2025-01-03"},
+            {"title": "Report", "dependencies": ["task-1"]},
+        ],
+    )
+    assert plan.splitlines()[2:] == [
+        "1. Collect  (id task-2; due 2025-01-03)",
+        "2. Draft  (id task-1; due 2025-01-05)",
+        "3. Report  (id task-3; after task-1)",
+    ]
+
+
+# F28: a warning names the task by the id the plan shows
+
+
+def test_unknown_field_warning_names_the_right_plan_entry(tmp_path):
+    state, plan = _plan(
+        tmp_path,
+        [
+            {"title": "Deploy", "depends_on": ["b"], "due_date": "2025-03-01"},
+            {"id": "b", "title": "Build", "due_date": "2025-01-01"},
+        ],
+    )
+    assert state["warnings"] == ["ignored unknown field 'depends_on' in task 'task-1'"]
+    assert "2. Deploy  (id task-1; due 2025-03-01)" in plan.splitlines()
+
+
+# F19: a repeated key never erases a value silently
+
+
+def _plan_text(tmp_path, text):
+    tasks = tmp_path / "tasks.json"
+    tasks.write_text(text, encoding="utf-8")
+    out = tmp_path / "out"
+    assert main(["plan", "--tasks", str(tasks), "--out", str(out)]) == 0
+    state = json.loads((out / "state.json").read_text(encoding="utf-8"))
+    return state, (out / "plan.md").read_text(encoding="utf-8")
+
+
+def test_repeated_key_is_warned_in_state_plan_and_stderr(tmp_path, capsys):
+    state, plan = _plan_text(
+        tmp_path,
+        '[{"id": "deploy", "dependencies": ["build"], "dependencies": []}, {"id": "build"}]',
+    )
+    expected = (
+        "repeated key 'dependencies' in task 'deploy'; only the last value was used"
+    )
+    assert state["warnings"] == [expected]
+    assert expected in plan
+    assert expected in capsys.readouterr().err
+
+
+def test_repeated_key_inside_a_discarded_value_is_not_blamed_on_a_task(tmp_path):
+    text = (
+        '[{"id": "a", "note": {"k": 1, "k": 2}, "note": 0}, {"id": "b"}, {"id": "c"}]'
+    )
+    state, _ = _plan_text(tmp_path, text)
+    assert state["warnings"] == [
+        "repeated key 'note' in task 'a'; only the last value was used",
+        "ignored unknown field 'note' in task 'a'",
+    ]
+
+
+def test_unknown_field_warning_lists_at_most_ten_tasks(tmp_path):
+    state, _ = _plan(tmp_path, [{"id": f"t{n}", "extra": 1} for n in range(12)])
+    listed = ", ".join(f"'t{n}'" for n in range(10))
+    assert state["warnings"] == [
+        f"ignored unknown field 'extra' in tasks {listed} and 2 more"
+    ]
+
+
+def test_every_repeated_key_in_every_task_is_named_by_id(tmp_path):
+    state, _ = _plan_text(
+        tmp_path,
+        '[{"title": "a", "title": "b", "due_date": null, "due_date": null}, {"id": "x", "id": "y"}]',
+    )
+    assert state["warnings"] == [
+        "repeated key 'title' in task 'task-1'; only the last value was used",
+        "repeated key 'due_date' in task 'task-1'; only the last value was used",
+        "repeated key 'id' in task 'y'; only the last value was used",
+    ]
+
+
+def test_an_id_that_cannot_be_encoded_still_plans(tmp_path):
+    state, plan = _plan_text(tmp_path, '[{"id": "\\ud800", "title": "A"}]')
+    assert state["tasks"][0]["id"] == "\ud800"
+    assert "1. A  (id ?)" in plan.splitlines()

@@ -19,7 +19,7 @@ python -m tea.cli plan --tasks tasks/sample.json --out out
 
 ## Output
 
-- `out/plan.md`: the ordered task list.
+- `out/plan.md`: the ordered task list. Each entry shows its id.
 - `out/state.json`: run id, timestamp, ordered tasks and warnings.
 
 Each run overwrites both files. A run whose task file is one of them is refused.
@@ -43,7 +43,8 @@ A UTF-8 JSON array of objects. Every field is optional.
 | `dependencies` | List of task ids that must come first. |
 
 Other fields are ignored, and each one is named in a warning so that a typo such as
-`depends_on` does not pass silently.
+`depends_on` does not pass silently. A key repeated within a task keeps its last value and is
+also warned.
 
 Invalid input exits with code 1 and a `tea: error:` line. A dependency cycle or an unknown
 dependency still produces a best-effort plan with exit code 0, and is listed as a warning on

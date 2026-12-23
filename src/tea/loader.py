@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List
@@ -10,19 +11,40 @@ from typing import Any, Dict, List
 # are safe: a "Z" suffix is fine, numeric UTC offsets are not.
 _DUE_DATE = re.compile(r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.(\d{3}|\d{6}))?)?Z?)?", re.ASCII)
 _FIELDS = ("id", "title", "due_date", "dependencies")
+_LISTED_IDS = 10  # keeps one warning readable when a field is on every task
 
 
-def _unknown_field_warnings(data: List[Dict[str, Any]]) -> List[str]:
+class _JSONObject(dict):
+    """A parsed object that remembers which of its keys appeared more than once."""
+
+    def __init__(self, pairs: List[tuple[str, Any]]) -> None:
+        super().__init__(pairs)
+        self.repeated: List[str] = []
+        if len(self) < len(pairs):
+            self.repeated = [key for key, count in Counter(key for key, _ in pairs).items() if count > 1]
+
+
+def _repeated_key_warnings(data: List[_JSONObject], tasks: List[Dict[str, Any]]) -> List[str]:
+    return [
+        f"repeated key {key!r} in task {task['id']!r}; only the last value was used"
+        for raw, task in zip(data, tasks)
+        for key in raw.repeated
+    ]
+
+
+def _unknown_field_warnings(data: List[Dict[str, Any]], tasks: List[Dict[str, Any]]) -> List[str]:
     """One warning per unrecognised field name, so a typo never passes silently."""
-    found: Dict[str, List[int]] = {}
-    for idx, task in enumerate(data, start=1):
-        for field in task:
+    found: Dict[str, List[str]] = {}
+    for raw, task in zip(data, tasks):
+        for field in raw:
             if field not in _FIELDS:
-                found.setdefault(field, []).append(idx)
+                found.setdefault(field, []).append(task["id"])
     warnings = []
-    for field, positions in found.items():
-        more = f" and {len(positions) - 1} more" if len(positions) > 1 else ""
-        warnings.append(f"ignored unknown field {field!r} in task {positions[0]}{more}")
+    for field, ids in found.items():
+        label = "task" if len(ids) == 1 else "tasks"
+        listed = ", ".join(repr(task_id) for task_id in ids[:_LISTED_IDS])
+        more = f" and {len(ids) - _LISTED_IDS} more" if len(ids) > _LISTED_IDS else ""
+        warnings.append(f"ignored unknown field {field!r} in {label} {listed}{more}")
     return warnings
 
 
@@ -71,12 +93,10 @@ def _parse_task(task: Any, idx: int) -> Dict[str, Any]:
 
 
 def load_tasks(path: Path, warnings: List[str] | None = None) -> List[Dict[str, Any]]:
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_JSONObject)
     if not isinstance(data, list):
         raise ValueError("tasks file must be a list of tasks")
     tasks = [_parse_task(task, idx) for idx, task in enumerate(data, start=1)]
-    if warnings is not None:
-        warnings.extend(_unknown_field_warnings(data))
 
     taken: set[str] = set()
     for idx, task in enumerate(tasks, start=1):
@@ -101,4 +121,7 @@ def load_tasks(path: Path, warnings: List[str] | None = None) -> List[Dict[str, 
         while f"task-{number}" in taken:
             number += 1
         task["id"] = f"task-{number}"
+    if warnings is not None:  # after ids are assigned, so warnings can name them
+        warnings.extend(_repeated_key_warnings(data, tasks))
+        warnings.extend(_unknown_field_warnings(data, tasks))
     return tasks

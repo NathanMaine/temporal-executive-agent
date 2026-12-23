@@ -18,6 +18,11 @@ def _one_line(text: str) -> str:
     return _CONTROL.sub(" ", text)
 
 
+def _plan_id(text: str) -> str:
+    # An id with a lone surrogate cannot be encoded; it must not fail the whole plan.
+    return _one_line(text).encode("utf-8", "replace").decode("utf-8")
+
+
 def _due_date_key(task: Dict[str, Any]):
     # Same clock text for "2025-01-05 09:30", "...T09:30" and "...T09:30Z".
     due = (task.get("due_date") or "").replace(" ", "T").rstrip("Z")
@@ -175,12 +180,12 @@ def write_plan(
     for idx, task in enumerate(tasks, start=1):
         due = task.get("due_date")
         deps = task.get("dependencies", [])
-        meta = []
+        meta = [f"id {_plan_id(task['id'])}"]  # what "after" and warnings refer to
         if due:
             meta.append(f"due {due}")
         if deps:
-            meta.append(f"after {_one_line(', '.join(deps))}")
-        suffix = f" ({'; '.join(meta)})" if meta else ""
+            meta.append(f"after {_plan_id(', '.join(deps))}")
+        suffix = f" ({'; '.join(meta)})"
         plan_lines.append(f"{idx}. {_one_line(task['title'])} {suffix}".rstrip())
 
     if warnings:
