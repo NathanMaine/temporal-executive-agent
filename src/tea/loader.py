@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List
@@ -10,6 +11,24 @@ from typing import Any, Dict, List
 # are safe: a "Z" suffix is fine, numeric UTC offsets are not.
 _DUE_DATE = re.compile(r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.(\d{3}|\d{6}))?)?Z?)?", re.ASCII)
 _FIELDS = ("id", "title", "due_date", "dependencies")
+
+
+class _JSONObject(dict):
+    """A parsed object that remembers which of its keys appeared more than once."""
+
+    def __init__(self, pairs: List[tuple[str, Any]]) -> None:
+        super().__init__(pairs)
+        self.repeated: List[str] = []
+        if len(self) < len(pairs):
+            self.repeated = [key for key, count in Counter(key for key, _ in pairs).items() if count > 1]
+
+
+def _repeated_key_warnings(data: List[_JSONObject], tasks: List[Dict[str, Any]]) -> List[str]:
+    return [
+        f"repeated key {key!r} in task {task['id']!r}; only the last value was used"
+        for raw, task in zip(data, tasks)
+        for key in raw.repeated
+    ]
 
 
 def _unknown_field_warnings(data: List[Dict[str, Any]], tasks: List[Dict[str, Any]]) -> List[str]:
@@ -71,7 +90,7 @@ def _parse_task(task: Any, idx: int) -> Dict[str, Any]:
 
 
 def load_tasks(path: Path, warnings: List[str] | None = None) -> List[Dict[str, Any]]:
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_JSONObject)
     if not isinstance(data, list):
         raise ValueError("tasks file must be a list of tasks")
     tasks = [_parse_task(task, idx) for idx, task in enumerate(data, start=1)]
@@ -100,5 +119,6 @@ def load_tasks(path: Path, warnings: List[str] | None = None) -> List[Dict[str, 
             number += 1
         task["id"] = f"task-{number}"
     if warnings is not None:  # after ids are assigned, so warnings can name them
+        warnings.extend(_repeated_key_warnings(data, tasks))
         warnings.extend(_unknown_field_warnings(data, tasks))
     return tasks

@@ -709,3 +709,39 @@ def test_unknown_field_warning_names_the_right_plan_entry(tmp_path):
     )
     assert state["warnings"] == ["ignored unknown field 'depends_on' in task 'task-1'"]
     assert "2. Deploy  (id task-1; due 2025-03-01)" in plan.splitlines()
+
+
+# F19: a repeated key never erases a value silently
+
+
+def _plan_text(tmp_path, text):
+    tasks = tmp_path / "tasks.json"
+    tasks.write_text(text, encoding="utf-8")
+    out = tmp_path / "out"
+    assert main(["plan", "--tasks", str(tasks), "--out", str(out)]) == 0
+    state = json.loads((out / "state.json").read_text(encoding="utf-8"))
+    return state, (out / "plan.md").read_text(encoding="utf-8")
+
+
+def test_repeated_key_is_warned_in_state_plan_and_stderr(tmp_path, capsys):
+    state, plan = _plan_text(
+        tmp_path,
+        '[{"id": "deploy", "dependencies": ["build"], "dependencies": []}, {"id": "build"}]',
+    )
+    expected = (
+        "repeated key 'dependencies' in task 'deploy'; only the last value was used"
+    )
+    assert state["warnings"] == [expected]
+    assert expected in plan
+    assert expected in capsys.readouterr().err
+
+
+def test_repeated_key_inside_a_discarded_value_is_not_blamed_on_a_task(tmp_path):
+    text = (
+        '[{"id": "a", "note": {"k": 1, "k": 2}, "note": 0}, {"id": "b"}, {"id": "c"}]'
+    )
+    state, _ = _plan_text(tmp_path, text)
+    assert state["warnings"] == [
+        "repeated key 'note' in task 'a'; only the last value was used",
+        "ignored unknown field 'note' in task 'a'",
+    ]
