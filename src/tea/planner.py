@@ -175,12 +175,12 @@ def write_plan(
     for idx, task in enumerate(tasks, start=1):
         due = task.get("due_date")
         deps = task.get("dependencies", [])
-        meta = []
+        meta = [f"id {_one_line(task['id'])}"]  # what "after" and warnings refer to
         if due:
             meta.append(f"due {due}")
         if deps:
             meta.append(f"after {_one_line(', '.join(deps))}")
-        suffix = f" ({'; '.join(meta)})" if meta else ""
+        suffix = f" ({'; '.join(meta)})"
         plan_lines.append(f"{idx}. {_one_line(task['title'])} {suffix}".rstrip())
 
     if warnings:

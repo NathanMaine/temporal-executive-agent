@@ -663,8 +663,8 @@ def test_control_characters_cannot_add_lines_to_the_plan(tmp_path, brk):
     assert plan.splitlines() == [
         "# Plan",
         "",
-        "1. X",
-        "2. Draft ## Warnings  (after x 9. forged)",
+        "1. X  (id x 9. forged)",
+        "2. Draft ## Warnings  (id b; after x 9. forged)",
     ]
     assert state["tasks"][1]["title"] == title
     assert state["tasks"][0]["id"] == dependency
@@ -675,3 +675,22 @@ def test_unknown_field_name_cannot_add_lines_to_the_plan(tmp_path):
     assert (
         len(plan.splitlines()) == 7
     )  # heading, blank, task, blank, heading, blank, warning
+
+
+# F27: plan.md alone identifies every task it refers to
+
+
+def test_every_plan_entry_shows_its_id(tmp_path):
+    _, plan = _plan(
+        tmp_path,
+        [
+            {"title": "Draft", "due_date": "2025-01-05"},
+            {"title": "Collect", "due_date": "2025-01-03"},
+            {"title": "Report", "dependencies": ["task-1"]},
+        ],
+    )
+    assert plan.splitlines()[2:] == [
+        "1. Collect  (id task-2; due 2025-01-03)",
+        "2. Draft  (id task-1; due 2025-01-05)",
+        "3. Report  (id task-3; after task-1)",
+    ]

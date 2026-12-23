@@ -19,7 +19,7 @@ python -m tea.cli plan --tasks tasks/sample.json --out out
 
 ## Output
 
-- `out/plan.md`: the ordered task list.
+- `out/plan.md`: the ordered task list. Each entry shows its id.
 - `out/state.json`: run id, timestamp, ordered tasks and warnings.
 
 Each run overwrites both files. A run whose task file is one of them is refused.
