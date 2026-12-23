@@ -11,6 +11,7 @@ from typing import Any, Dict, List
 # are safe: a "Z" suffix is fine, numeric UTC offsets are not.
 _DUE_DATE = re.compile(r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.(\d{3}|\d{6}))?)?Z?)?", re.ASCII)
 _FIELDS = ("id", "title", "due_date", "dependencies")
+_LISTED_IDS = 10  # keeps one warning readable when a field is on every task
 
 
 class _JSONObject(dict):
@@ -40,8 +41,10 @@ def _unknown_field_warnings(data: List[Dict[str, Any]], tasks: List[Dict[str, An
                 found.setdefault(field, []).append(task["id"])
     warnings = []
     for field, ids in found.items():
-        more = f" and {len(ids) - 1} more" if len(ids) > 1 else ""
-        warnings.append(f"ignored unknown field {field!r} in task {ids[0]!r}{more}")
+        label = "task" if len(ids) == 1 else "tasks"
+        listed = ", ".join(repr(task_id) for task_id in ids[:_LISTED_IDS])
+        more = f" and {len(ids) - _LISTED_IDS} more" if len(ids) > _LISTED_IDS else ""
+        warnings.append(f"ignored unknown field {field!r} in {label} {listed}{more}")
     return warnings
 
 

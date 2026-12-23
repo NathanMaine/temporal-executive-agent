@@ -558,9 +558,7 @@ def test_an_unknown_field_is_reported_once_with_its_spread(tmp_path):
     state, _ = _plan(
         tmp_path, [{"id": "a"}, {"id": "b", "priority": 1}, {"id": "c", "priority": 2}]
     )
-    assert state["warnings"] == [
-        "ignored unknown field 'priority' in task 'b' and 1 more"
-    ]
+    assert state["warnings"] == ["ignored unknown field 'priority' in tasks 'b', 'c'"]
 
 
 def test_unknown_field_and_dependency_warnings_are_both_reported(tmp_path, capsys):
@@ -745,3 +743,29 @@ def test_repeated_key_inside_a_discarded_value_is_not_blamed_on_a_task(tmp_path)
         "repeated key 'note' in task 'a'; only the last value was used",
         "ignored unknown field 'note' in task 'a'",
     ]
+
+
+def test_unknown_field_warning_lists_at_most_ten_tasks(tmp_path):
+    state, _ = _plan(tmp_path, [{"id": f"t{n}", "extra": 1} for n in range(12)])
+    listed = ", ".join(f"'t{n}'" for n in range(10))
+    assert state["warnings"] == [
+        f"ignored unknown field 'extra' in tasks {listed} and 2 more"
+    ]
+
+
+def test_every_repeated_key_in_every_task_is_named_by_id(tmp_path):
+    state, _ = _plan_text(
+        tmp_path,
+        '[{"title": "a", "title": "b", "due_date": null, "due_date": null}, {"id": "x", "id": "y"}]',
+    )
+    assert state["warnings"] == [
+        "repeated key 'title' in task 'task-1'; only the last value was used",
+        "repeated key 'due_date' in task 'task-1'; only the last value was used",
+        "repeated key 'id' in task 'y'; only the last value was used",
+    ]
+
+
+def test_an_id_that_cannot_be_encoded_still_plans(tmp_path):
+    state, plan = _plan_text(tmp_path, '[{"id": "\\ud800", "title": "A"}]')
+    assert state["tasks"][0]["id"] == "\ud800"
+    assert "1. A  (id ?)" in plan.splitlines()
