@@ -95,3 +95,48 @@ def test_duplicate_ids_are_rejected(tmp_path):
 def test_generated_id_does_not_collide_with_explicit_id(tmp_path):
     tasks = load_tasks(_write(tmp_path, [{"title": "no id"}, {"id": "task-1"}]))
     assert len({task["id"] for task in tasks}) == 2
+
+
+# F2: the load boundary validates instead of reinterpreting
+
+
+@pytest.mark.parametrize(
+    "task, message",
+    [
+        ("just a string", "task 1: must be an object"),
+        ({"dependencies": "ab"}, "task 1: dependencies must be a list"),
+        ({"dependencies": [["a"]]}, "task 1: dependency"),
+        ({"id": ["a"]}, "task 1: id"),
+        ({"id": True}, "task 1: id"),
+        ({"id": ""}, "task 1: id"),
+        ({"title": 7}, "task 1: title must be a string"),
+        ({"due_date": "next tuesday"}, "task 1: due_date"),
+        ({"due_date": "2025-1-5"}, "task 1: due_date"),
+        ({"due_date": "2025-13-01"}, "task 1: due_date"),
+        ({"due_date": "2025-01-05T09:30+02:00"}, "task 1: due_date"),
+        ({"due_date": 20250101}, "task 1: due_date"),
+    ],
+)
+def test_invalid_task_is_rejected_with_its_position_and_field(tmp_path, task, message):
+    with pytest.raises(ValueError, match=message):
+        load_tasks(_write(tmp_path, [task]))
+
+
+def test_null_and_empty_optional_fields_get_defaults(tmp_path):
+    tasks = load_tasks(_write(tmp_path, [{"id": None, "title": None, "due_date": "", "dependencies": None}]))
+    assert tasks == [{"id": "task-1", "title": "Untitled task", "due_date": None, "dependencies": []}]
+
+
+def test_integer_ids_work_end_to_end(tmp_path):
+    state, plan = _plan(
+        tmp_path,
+        [{"id": 2, "title": "B", "dependencies": [1]}, {"id": 1, "title": "A"}],
+    )
+    assert _ids(state) == ["1", "2"]
+    assert "after 1" in plan
+    assert state["warnings"] == []
+
+
+@pytest.mark.parametrize("due", ["2025-01-05", "2025-01-05T09:30", "2025-01-05T09:30:15"])
+def test_iso_dates_and_naive_datetimes_are_accepted(tmp_path, due):
+    assert load_tasks(_write(tmp_path, [{"due_date": due}]))[0]["due_date"] == due
