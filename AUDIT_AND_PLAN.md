@@ -115,7 +115,7 @@ A separate agent reviewed the diff twice. Its findings, all reproduced by new te
 | `make venv install test run` | 0 of 4 | 4 of 4 |
 | README quickstart | fails | passes |
 
-`make test` on this machine prints 96 `PytestWarning: (rm_rf)` lines from old temp directories left by another project. With an isolated `--basetemp` there are none. Not run: CI itself and Linux.
+`make test` on this machine prints 96 `PytestWarning: (rm_rf)` lines from old temp directories left by another project. With an isolated `--basetemp` there are none. CI on PR #1 ran at `d2b300d` (Ubuntu 26.04, Python 3.11, `pytest -q` only): 59 passed. CI does not run `ruff` or `mypy` (F11).
 
 ## 8. Residual Risk
 
