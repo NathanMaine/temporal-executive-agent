@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -121,7 +122,7 @@ def test_generated_id_does_not_collide_with_explicit_id(tmp_path):
         ({"id": ["a"]}, "task 1: id"),
         ({"id": True}, "task 1: id"),
         ({"id": ""}, "task 1: id"),
-        ({"title": 7}, "task 1: title must be a string"),
+        ({"title": ["x"]}, "task 1: title must be a string"),
         ({"due_date": "next tuesday"}, "task 1: due_date"),
         ({"due_date": "2025-1-5"}, "task 1: due_date"),
         ({"due_date": "2025-13-01"}, "task 1: due_date"),
@@ -149,8 +150,18 @@ def test_integer_ids_work_end_to_end(tmp_path):
     assert state["warnings"] == []
 
 
-@pytest.mark.parametrize("due", ["2025-01-05", "2025-01-05T09:30", "2025-01-05T09:30:15"])
-def test_iso_dates_and_naive_datetimes_are_accepted(tmp_path, due):
+@pytest.mark.parametrize(
+    "due",
+    [
+        "2025-01-05",
+        "2025-01-05T09:30",
+        "2025-01-05T09:30:15",
+        "2025-01-05 09:30",
+        "2025-01-05T09:30:15Z",
+        "2025-01-05T09:30:15.000Z",
+    ],
+)
+def test_iso_dates_and_datetimes_are_accepted(tmp_path, due):
     assert load_tasks(_write(tmp_path, [{"due_date": due}]))[0]["due_date"] == due
 
 
@@ -256,3 +267,196 @@ def test_read_only_state_is_not_overwritten(tmp_path):
 
     assert code == 1
     assert state.read_bytes() == before
+
+
+# Review follow-ups
+
+
+def test_numeric_title_is_rendered_as_text(tmp_path):
+    state, _ = _plan(tmp_path, [{"id": "a", "title": 2024}, {"id": "b", "title": "A"}])
+    assert [task["title"] for task in state["tasks"]] == ["2024", "A"]
+
+
+def test_space_and_t_separated_datetimes_order_by_time(tmp_path):
+    state, _ = _plan(
+        tmp_path,
+        [_task("late", due_date="2025-01-05 23:00"), _task("early", due_date="2025-01-05T01:00")],
+    )
+    assert _ids(state) == ["early", "late"]
+
+
+def test_id_collision_does_not_shift_other_generated_ids(tmp_path):
+    tasks = load_tasks(
+        _write(tmp_path, [{"title": "Design"}, {"title": "Build"}, {"id": "task-1"}, {"title": "Ship"}])
+    )
+    assert [task["id"] for task in tasks] == ["task-5", "task-2", "task-1", "task-4"]
+
+
+def test_breaking_a_cycle_picks_the_task_with_fewest_unmet_dependencies(tmp_path):
+    state, _ = _plan(
+        tmp_path,
+        [
+            _task("t0", "t1", due_date="2025-01-01"),
+            _task("t2", "t0", "t1"),
+            _task("t1", "t2", "t0", due_date="2025-01-02"),
+        ],
+    )
+    assert _ids(state)[0] == "t0"
+    assert len(state["warnings"]) == 2
+
+
+def test_independent_cycles_are_ordered_by_due_date(tmp_path):
+    state, _ = _plan(
+        tmp_path,
+        [
+            _task("a", "b", due_date="2030-01-01"),
+            _task("b", "a", due_date="2030-01-01"),
+            _task("c", "d", due_date="2025-01-01"),
+            _task("d", "c", due_date="2025-01-01"),
+        ],
+    )
+    assert _ids(state) == ["c", "d", "a", "b"]
+
+
+def test_upstream_cycle_goes_first_even_when_titles_sort_later(tmp_path):
+    state, _ = _plan(
+        tmp_path,
+        [_task("c", "d", "y"), _task("d", "c"), _task("y", "z"), _task("z", "y")],
+    )
+    assert set(_ids(state)[:2]) == {"y", "z"}
+
+
+def test_long_chain_over_many_cycles_finishes_quickly(tmp_path):
+    levels, loops = 400, 100
+    payload = [_task(f"n{i}", f"s{i}", f"n{i + 1}") for i in range(levels)]
+    for i in range(levels):
+        payload += [_task(f"s{i}", f"r{i}"), _task(f"r{i}", f"n{i + 1}")]
+    payload.append(_task(f"n{levels}", *[f"c{j}" for j in range(loops)]))
+    payload += [_task(f"c{j}", f"c{j}") for j in range(loops)]
+    started = time.monotonic()
+    state, _ = _plan(tmp_path, payload)
+    assert time.monotonic() - started < 3
+    assert len(_ids(state)) == len(payload)
+
+
+def test_repeated_dependency_is_warned_once(tmp_path):
+    state, _ = _plan(tmp_path, [_task("a", "x", "x", "x")])
+    assert len(state["warnings"]) == 1
+
+
+def test_newline_in_an_id_cannot_split_a_message(tmp_path, capsys):
+    tasks = _write(tmp_path, [{"id": "a\nb"}, {"id": "a\nb"}])
+    assert main(["plan", "--tasks", str(tasks), "--out", str(tmp_path / "out")]) == 1
+    assert len(capsys.readouterr().err.strip().splitlines()) == 1
+
+    state, _ = _plan(tmp_path, [_task("a", "no\nsuch")])
+    assert "\n" not in state["warnings"][0]
+
+
+def test_deeply_nested_json_reports_one_line(tmp_path, capsys):
+    tasks = tmp_path / "tasks.json"
+    tasks.write_text("[" * 100_000 + "]" * 100_000, encoding="utf-8")
+    assert main(["plan", "--tasks", str(tasks), "--out", str(tmp_path / "out")]) == 1
+    assert capsys.readouterr().err.startswith("tea: error: ")
+
+
+@pytest.mark.parametrize("call", ["fsync", "replace"])
+def test_interrupted_write_keeps_previous_outputs(tmp_path, monkeypatch, call):
+    _plan(tmp_path, [_task("a")])
+    out = tmp_path / "out"
+    before = {path.name: path.read_bytes() for path in out.iterdir()}
+    real, calls = getattr(os, call), []
+
+    def fail_first_state_swap_or_second_flush(*args):
+        calls.append(args)
+        if len(calls) == (2 if call == "fsync" else 1):
+            raise OSError(28, "No space left on device")
+        return real(*args)
+
+    monkeypatch.setattr(os, call, fail_first_state_swap_or_second_flush)
+
+    code, _ = _replan(tmp_path, [_task("b")])
+
+    assert code == 1
+    assert {path.name: path.read_bytes() for path in out.iterdir()} == before
+
+
+@pytest.mark.skipif(not hasattr(os, "chown"), reason="POSIX only")
+def test_new_content_is_never_more_readable_than_the_target(tmp_path, monkeypatch):
+    _plan(tmp_path, [_task("a")])
+    (tmp_path / "out" / "state.json").chmod(0o600)
+    (tmp_path / "out" / "plan.md").chmod(0o600)
+    real, modes = os.fsync, []
+
+    def record_mode(fd):
+        modes.append(os.fstat(fd).st_mode & 0o777)
+        return real(fd)
+
+    monkeypatch.setattr(os, "fsync", record_mode)
+
+    code, _ = _replan(tmp_path, [_task("b")])
+
+    assert code == 0
+    assert modes == [0o600, 0o600]
+
+
+@pytest.mark.skipif(not hasattr(os, "getgroups"), reason="POSIX only")
+def test_rewrite_preserves_group(tmp_path):
+    _plan(tmp_path, [_task("a")])
+    state = tmp_path / "out" / "state.json"
+    others = [group for group in os.getgroups() if group != state.stat().st_gid]
+    if not others:
+        pytest.skip("user belongs to a single group")
+    try:
+        os.chown(state, -1, others[0])
+    except OSError:
+        pytest.skip("cannot change group here")
+
+    code, _ = _replan(tmp_path, [_task("b")])
+
+    assert code == 0
+    assert state.stat().st_gid == others[0]
+
+
+@pytest.mark.skipif(not os.path.exists("/dev/null"), reason="needs /dev/null")
+def test_output_linked_to_a_device_is_written_through(tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "plan.md").symlink_to("/dev/null")
+
+    code, _ = _replan(tmp_path, [_task("a")])
+
+    assert code == 0
+    assert (out / "plan.md").is_symlink()
+
+
+def test_directory_in_place_of_plan_leaves_state_untouched(tmp_path):
+    _plan(tmp_path, [_task("a")])
+    out = tmp_path / "out"
+    before = (out / "state.json").read_bytes()
+    (out / "plan.md").unlink()
+    (out / "plan.md").mkdir()
+
+    code, _ = _replan(tmp_path, [_task("b")])
+
+    assert code == 1
+    assert (out / "state.json").read_bytes() == before
+
+
+@pytest.mark.skipif(shutil.which("make") is None, reason="needs make")
+def test_make_rejects_an_old_python_without_leaving_a_venv(tmp_path):
+    old_python = tmp_path / "old-python"
+    old_python.write_text("#!/bin/sh\nexit 1\n")  # fails the version probe
+    old_python.chmod(0o755)
+    venv = tmp_path / "venv"
+
+    result = subprocess.run(
+        ["make", "-C", str(PROJECT_ROOT), "venv", f"PYTHON={old_python}", f"VENV={venv}"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert result.returncode != 0
+    assert "Python 3.10 or newer is required" in result.stderr
+    assert not venv.exists()

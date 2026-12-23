@@ -29,7 +29,7 @@ def main(argv: list[str] | None = None) -> int:
         except OSError as exc:  # message already names the path
             print(f"tea: error: {exc}", file=sys.stderr)
             return 1
-        except ValueError as exc:  # bad JSON, bad encoding or invalid task
+        except (ValueError, RecursionError) as exc:  # bad JSON, bad encoding or invalid task
             print(f"tea: error: {args.tasks}: {exc}", file=sys.stderr)
             return 1
         for warning in dependency_warnings(ordered):

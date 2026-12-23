@@ -25,8 +25,8 @@ A UTF-8 JSON array of objects. Every field is optional.
 | Field | Format |
 | --- | --- |
 | `id` | String or integer, unique. Generated as `task-N` if omitted. |
-| `title` | String. |
-| `due_date` | `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS]`, no timezone offset. |
+| `title` | String (numbers are converted). |
+| `due_date` | `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS[.fff]][Z]`. A space may replace `T`. Numeric offsets such as `+02:00` are rejected. |
 | `dependencies` | List of task ids that must come first. |
 
 Invalid input exits with code 1 and a `tea: error:` line. A dependency cycle or an unknown

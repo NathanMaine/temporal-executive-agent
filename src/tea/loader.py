@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 # Planner ordering compares due dates as strings, so only zero-padded ISO forms
-# without a UTC offset are safe to accept.
-_DUE_DATE = re.compile(r"\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?)?", re.ASCII)
+# are safe: a "Z" suffix is fine, numeric UTC offsets are not.
+_DUE_DATE = re.compile(r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.(\d{3}|\d{6}))?)?Z?)?", re.ASCII)
 
 
 def _parse_id(value: Any, idx: int, field: str) -> str:
@@ -22,11 +22,11 @@ def _parse_due_date(value: Any, idx: int) -> str | None:
         return None
     if isinstance(value, str) and _DUE_DATE.fullmatch(value):
         try:
-            datetime.fromisoformat(value)
+            datetime.fromisoformat(value.rstrip("Z"))  # 3.10 rejects "Z"
             return value
         except ValueError:
             pass  # right shape, impossible date: fall through to the error below
-    raise ValueError(f"task {idx}: due_date must be YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS], got {value!r}")
+    raise ValueError(f"task {idx}: due_date must be YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS[.fff]][Z], got {value!r}")
 
 
 def _parse_task(task: Any, idx: int) -> Dict[str, Any]:
@@ -37,6 +37,8 @@ def _parse_task(task: Any, idx: int) -> Dict[str, Any]:
     title = task.get("title")
     if title is None:
         title = "Untitled task"
+    elif isinstance(title, (int, float)) and not isinstance(title, bool):
+        title = str(title)
     elif not isinstance(title, str):
         raise ValueError(f"task {idx}: title must be a string, got {title!r}")
     dependencies = task.get("dependencies")
@@ -63,15 +65,23 @@ def load_tasks(path: Path) -> List[Dict[str, Any]]:
     for idx, task in enumerate(tasks, start=1):
         if task["id"] is not None:
             if task["id"] in taken:
-                raise ValueError(f"task {idx}: duplicate id '{task['id']}'")
+                raise ValueError(f"task {idx}: duplicate id {task['id']!r}")
             taken.add(task["id"])
 
+    # Position-based ids first, so a collision never shifts another task's id.
+    colliding = []
     for idx, task in enumerate(tasks, start=1):
         if task["id"] is None:
-            number = idx
-            while f"task-{number}" in taken:
-                number += 1
-            generated = f"task-{number}"
-            task["id"] = generated
-            taken.add(generated)
+            generated = f"task-{idx}"
+            if generated in taken:
+                colliding.append(task)
+            else:
+                task["id"] = generated
+                taken.add(generated)
+    number = len(tasks)
+    for task in colliding:
+        number += 1
+        while f"task-{number}" in taken:
+            number += 1
+        task["id"] = f"task-{number}"
     return tasks

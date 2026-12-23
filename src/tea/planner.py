@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
+import stat
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -10,37 +12,61 @@ from typing import Any, Dict, List
 
 
 def _due_date_key(task: Dict[str, Any]):
-    due = task.get("due_date") or ""
+    # Same clock text for "2025-01-05 09:30", "...T09:30" and "...T09:30Z".
+    due = (task.get("due_date") or "").replace(" ", "T").rstrip("Z")
     return (due, task.get("title", ""))
 
 
-def _reachable(start: str, unmet: Dict[str, List[str]]) -> Dict[str, None]:
-    seen: Dict[str, None] = {}  # insertion-ordered, so ties resolve the same way every run
-    stack = [start]
-    while stack:
-        for dep in unmet[stack.pop()]:
-            if dep not in seen:
-                seen[dep] = None
-                stack.append(dep)
-    return seen
-
-
-def _source_cycle(remaining: List[Dict[str, Any]], unmet: Dict[str, List[str]]) -> List[Dict[str, Any]]:
-    """Tasks of a dependency cycle that waits on nothing outside itself."""
+def _components(unmet: Dict[str, List[str]]) -> Dict[str, str]:
+    """Label every task with its strongly connected component (Kosaraju, iterative)."""
     blocks: Dict[str, List[str]] = {task_id: [] for task_id in unmet}
     for task_id, deps in unmet.items():
         for dep in deps:
             blocks[dep].append(task_id)
 
-    current = remaining[0]["id"]
-    while True:
-        upstream = _reachable(current, unmet)
-        downstream = _reachable(current, blocks)
-        # Something we wait on that does not wait on us lies further up; take the deepest.
-        further = next((dep for dep in reversed(upstream) if dep not in downstream), None)
-        if further is None:
-            return [t for t in remaining if t["id"] in upstream]
-        current = further
+    finished: List[str] = []
+    seen: set[str] = set()
+    for root in unmet:
+        if root in seen:
+            continue
+        seen.add(root)
+        stack = [(root, iter(unmet[root]))]
+        while stack:
+            node, deps_left = stack[-1]
+            unseen = next((d for d in deps_left if d not in seen), None)
+            if unseen is None:
+                stack.pop()
+                finished.append(node)
+            else:
+                seen.add(unseen)
+                stack.append((unseen, iter(unmet[unseen])))
+
+    label: Dict[str, str] = {}
+    for root in reversed(finished):
+        if root in label:
+            continue
+        label[root] = root
+        queue = [root]
+        while queue:
+            for blocked in blocks[queue.pop()]:
+                if blocked not in label:
+                    label[blocked] = root
+                    queue.append(blocked)
+    return label
+
+
+def _pick_when_stuck(remaining: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Choose a task to force when none is ready (cycle or unknown dependency).
+
+    Only tasks whose cycle waits on nothing outside itself qualify, so no
+    dependency is broken that another choice could have honoured.
+    """
+    pending = {t["id"] for t in remaining}
+    unmet = {t["id"]: list({d: None for d in t.get("dependencies", []) if d in pending}) for t in remaining}
+    label = _components(unmet)
+    waiting = {label[task_id] for task_id, deps in unmet.items() for d in deps if label[d] != label[task_id]}
+    candidates = [t for t in remaining if label[t["id"]] not in waiting]
+    return min(candidates, key=lambda t: (len(unmet[t["id"]]), _due_date_key(t)))
 
 
 def dependency_warnings(ordered: List[Dict[str, Any]]) -> List[str]:
@@ -48,11 +74,11 @@ def dependency_warnings(ordered: List[Dict[str, Any]]) -> List[str]:
     position = {task["id"]: idx for idx, task in enumerate(ordered)}
     warnings: List[str] = []
     for idx, task in enumerate(ordered):
-        for dep in task.get("dependencies", []):
+        for dep in dict.fromkeys(task.get("dependencies", [])):
             if dep not in position:
-                warnings.append(f"task '{task['id']}' depends on unknown task '{dep}'")
+                warnings.append(f"task {task['id']!r} depends on unknown task {dep!r}")
             elif position[dep] >= idx:
-                warnings.append(f"task '{task['id']}' is listed before its prerequisite '{dep}' (dependency cycle)")
+                warnings.append(f"task {task['id']!r} is listed before its prerequisite {dep!r} (dependency cycle)")
     return warnings
 
 
@@ -63,13 +89,10 @@ def sequence_tasks(tasks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
     while remaining:
         ready = [t for t in remaining if all(dep in completed_ids for dep in t.get("dependencies", []))]
-        if not ready:
-            # Cycle or unknown deps: best effort, reported by dependency_warnings().
-            pending = {t["id"] for t in remaining}
-            unmet = {t["id"]: [d for d in t.get("dependencies", []) if d in pending] for t in remaining}
-            ready = [t for t in remaining if not unmet[t["id"]]] or _source_cycle(remaining, unmet)
-        ready.sort(key=_due_date_key)
-        chosen = ready[0]
+        if ready:
+            chosen = min(ready, key=_due_date_key)
+        else:
+            chosen = _pick_when_stuck(remaining)  # reported by dependency_warnings()
         ordered.append(chosen)
         completed_ids.add(chosen["id"])
         remaining.remove(chosen)
@@ -80,23 +103,34 @@ def sequence_tasks(tasks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 def _replace_files(contents: Dict[Path, str]) -> None:
     """Stage every file beside its target, then swap them all in.
 
-    Targets are untouched unless every file was staged successfully. The swaps
-    are atomic per file, not as a group.
+    Regular targets are untouched unless every file was staged successfully. The
+    swaps are atomic per file, not as a group. Devices and pipes are written
+    directly, since replacing them would destroy them.
     """
     staged: List[tuple[Path, Path]] = []
     try:
         for path, text in contents.items():
             target = Path(os.path.realpath(path))  # write through symlinks
-            if target.exists() and not os.access(target, os.W_OK):
+            try:
+                existing = target.stat()
+            except FileNotFoundError:
+                existing = None
+            if existing and not stat.S_ISREG(existing.st_mode):
+                target.write_text(text, encoding="utf-8")  # a directory fails here, before any swap
+                continue
+            if existing and not os.access(target, os.W_OK):
                 raise PermissionError(f"output file is read-only: {path}")
             temp = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
             staged.append((temp, target))
             with temp.open("w", encoding="utf-8") as handle:
+                if existing:  # match ownership and mode before any content lands
+                    if hasattr(os, "chown"):
+                        with contextlib.suppress(OSError):
+                            os.chown(temp, -1, existing.st_gid)
+                    shutil.copymode(target, temp)
                 handle.write(text)
                 handle.flush()
                 os.fsync(handle.fileno())
-            if target.is_file():
-                shutil.copymode(target, temp)
         for temp, target in staged:
             os.replace(temp, target)
     finally:
