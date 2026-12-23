@@ -81,7 +81,7 @@ def write_plan(tasks: List[Dict[str, Any]], out_dir: Path) -> tuple[Path, Path]:
         "warnings": warnings,
     }
     state_path = out_dir / "state.json"
-    state_path.write_text(json.dumps(state, indent=2))
+    state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
 
     plan_lines = ["# Plan", ""]
     for idx, task in enumerate(tasks, start=1):
@@ -100,5 +100,5 @@ def write_plan(tasks: List[Dict[str, Any]], out_dir: Path) -> tuple[Path, Path]:
         plan_lines += [f"- {warning}" for warning in warnings]
 
     plan_path = out_dir / "plan.md"
-    plan_path.write_text("\n".join(plan_lines))
+    plan_path.write_text("\n".join(plan_lines), encoding="utf-8")
     return state_path, plan_path

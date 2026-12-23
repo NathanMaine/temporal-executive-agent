@@ -1,6 +1,8 @@
 """Completion-contract tests: see AUDIT_AND_PLAN.md section 1."""
 
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -140,3 +142,57 @@ def test_integer_ids_work_end_to_end(tmp_path):
 @pytest.mark.parametrize("due", ["2025-01-05", "2025-01-05T09:30", "2025-01-05T09:30:15"])
 def test_iso_dates_and_naive_datetimes_are_accepted(tmp_path, due):
     assert load_tasks(_write(tmp_path, [{"due_date": due}]))[0]["due_date"] == due
+
+
+# F3: failures are one plain line, exit 1, and nothing is written
+
+
+@pytest.mark.parametrize(
+    "content",
+    [None, b"[{]", b'{"a": 1}', b'[{"due_date": "soon"}]', b'[{"title": "\xff"}]'],
+    ids=["missing-file", "bad-json", "not-a-list", "invalid-task", "not-utf8"],
+)
+def test_bad_input_reports_one_line_and_writes_nothing(tmp_path, capsys, content):
+    tasks = tmp_path / "tasks.json"
+    if content is not None:
+        tasks.write_bytes(content)
+    out = tmp_path / "out"
+
+    assert main(["plan", "--tasks", str(tasks), "--out", str(out)]) == 1
+
+    err = capsys.readouterr().err
+    assert err.startswith("tea: error: ")
+    assert len(err.strip().splitlines()) == 1
+    assert "tasks.json" in err
+    assert not out.exists()
+
+
+def test_unwritable_output_reports_one_line(tmp_path, capsys):
+    out = tmp_path / "out"
+    out.write_text("a file, not a directory")
+
+    assert main(["plan", "--tasks", str(_write(tmp_path, [_task("a")])), "--out", str(out)]) == 1
+    assert capsys.readouterr().err.startswith("tea: error: ")
+
+
+def test_utf8_text_survives_an_ascii_locale(tmp_path):
+    tasks = _write(tmp_path, [{"id": "a", "title": "Café ✓"}])
+    out = tmp_path / "out"
+    env = dict(
+        os.environ,
+        PYTHONPATH=str(SRC_ROOT),
+        LC_ALL="C",
+        LANG="C",
+        PYTHONUTF8="0",
+        PYTHONCOERCECLOCALE="0",
+    )
+
+    result = subprocess.run(
+        [sys.executable, "-m", "tea", "plan", "--tasks", str(tasks), "--out", str(out)],
+        capture_output=True,
+        env=env,
+        timeout=30,
+    )
+
+    assert result.returncode == 0, result.stderr.decode(errors="replace")
+    assert "Café ✓" in (out / "plan.md").read_text(encoding="utf-8")

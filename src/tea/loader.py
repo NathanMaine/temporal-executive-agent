@@ -54,7 +54,7 @@ def _parse_task(task: Any, idx: int) -> Dict[str, Any]:
 
 
 def load_tasks(path: Path) -> List[Dict[str, Any]]:
-    data = json.loads(path.read_text())
+    data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, list):
         raise ValueError("tasks file must be a list of tasks")
     tasks = [_parse_task(task, idx) for idx, task in enumerate(data, start=1)]
