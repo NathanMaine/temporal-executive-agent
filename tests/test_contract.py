@@ -583,6 +583,29 @@ def test_input_inside_the_output_directory_is_not_overwritten(tmp_path, capsys, 
     assert len(err.strip().splitlines()) == 1
 
 
+def test_out_path_through_a_missing_directory_does_not_overwrite_input(tmp_path):
+    tasks = tmp_path / "state.json"
+    tasks.write_text(json.dumps([_task("a")]), encoding="utf-8")
+    before = tasks.read_bytes()
+
+    assert main(["plan", "--tasks", str(tasks), "--out", str(tmp_path / "newdir" / "..")]) == 1
+
+    assert tasks.read_bytes() == before
+
+
+def test_output_link_through_a_missing_directory_does_not_overwrite_input(tmp_path, capsys):
+    tasks = _write(tmp_path, [_task("a")])
+    before = tasks.read_bytes()
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "plan.md").symlink_to("../nope/../tasks.json")
+
+    assert main(["plan", "--tasks", str(tasks), "--out", str(out)]) == 1
+
+    assert tasks.read_bytes() == before
+    assert "is also an output file" in capsys.readouterr().err
+
+
 def test_output_linked_to_the_input_is_not_overwritten(tmp_path):
     tasks = _write(tmp_path, [_task("a")])
     before = tasks.read_bytes()
@@ -598,7 +621,7 @@ def test_output_linked_to_the_input_is_not_overwritten(tmp_path):
 
 # F9: task text cannot forge lines in plan.md
 
-_BREAKS = ["\n", "\r", "\r\n", "\x0b", "\x0c", "\x1b", "\x85", "\u2028", "\u2029"]
+_BREAKS = ["\n", "\r", "\r\n", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x1b", "\x00", "\t", "\x7f", "\x85", "\u2028", "\u2029"]
 
 
 @pytest.mark.parametrize("brk", _BREAKS, ids=[repr(b) for b in _BREAKS])

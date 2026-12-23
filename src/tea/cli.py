@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -27,8 +28,9 @@ def main(argv: list[str] | None = None) -> int:
             input_warnings: list[str] = []
             ordered = sequence_tasks(load_tasks(args.tasks, input_warnings))
             for path in output_paths(args.out):
-                if path.exists() and path.samefile(args.tasks):
-                    print(f"tea: error: {args.tasks}: would be overwritten by {path}; use another --out", file=sys.stderr)
+                target = os.path.realpath(path)  # resolve exactly as the writer does
+                if os.path.exists(target) and os.path.samefile(target, args.tasks):
+                    print(f"tea: error: {args.tasks}: the task file is also an output file; use another --out", file=sys.stderr)
                     return 1
             state_path, plan_path = write_plan(ordered, args.out, input_warnings)
         except OSError as exc:  # message already names the path
