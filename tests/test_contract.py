@@ -555,8 +555,12 @@ def test_misspelled_field_is_warned_in_state_plan_and_stderr(tmp_path, capsys):
 
 
 def test_an_unknown_field_is_reported_once_with_its_spread(tmp_path):
-    state, _ = _plan(tmp_path, [{"id": "a"}, {"id": "b", "priority": 1}, {"id": "c", "priority": 2}])
-    assert state["warnings"] == ["ignored unknown field 'priority' in task 2 and 1 more"]
+    state, _ = _plan(
+        tmp_path, [{"id": "a"}, {"id": "b", "priority": 1}, {"id": "c", "priority": 2}]
+    )
+    assert state["warnings"] == [
+        "ignored unknown field 'priority' in task 2 and 1 more"
+    ]
 
 
 def test_unknown_field_and_dependency_warnings_are_both_reported(tmp_path, capsys):
@@ -588,12 +592,17 @@ def test_out_path_through_a_missing_directory_does_not_overwrite_input(tmp_path)
     tasks.write_text(json.dumps([_task("a")]), encoding="utf-8")
     before = tasks.read_bytes()
 
-    assert main(["plan", "--tasks", str(tasks), "--out", str(tmp_path / "newdir" / "..")]) == 1
+    assert (
+        main(["plan", "--tasks", str(tasks), "--out", str(tmp_path / "newdir" / "..")])
+        == 1
+    )
 
     assert tasks.read_bytes() == before
 
 
-def test_output_link_through_a_missing_directory_does_not_overwrite_input(tmp_path, capsys):
+def test_output_link_through_a_missing_directory_does_not_overwrite_input(
+    tmp_path, capsys
+):
     tasks = _write(tmp_path, [_task("a")])
     before = tasks.read_bytes()
     out = tmp_path / "out"
@@ -621,7 +630,23 @@ def test_output_linked_to_the_input_is_not_overwritten(tmp_path):
 
 # F9: task text cannot forge lines in plan.md
 
-_BREAKS = ["\n", "\r", "\r\n", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x1b", "\x00", "\t", "\x7f", "\x85", "\u2028", "\u2029"]
+_BREAKS = [
+    "\n",
+    "\r",
+    "\r\n",
+    "\x0b",
+    "\x0c",
+    "\x1c",
+    "\x1d",
+    "\x1e",
+    "\x1b",
+    "\x00",
+    "\t",
+    "\x7f",
+    "\x85",
+    "\u2028",
+    "\u2029",
+]
 
 
 @pytest.mark.parametrize("brk", _BREAKS, ids=[repr(b) for b in _BREAKS])
@@ -630,13 +655,23 @@ def test_control_characters_cannot_add_lines_to_the_plan(tmp_path, brk):
     dependency = f"x{brk}9. forged"
     state, plan = _plan(
         tmp_path,
-        [{"id": dependency, "title": "X"}, {"id": "b", "title": title, "dependencies": [dependency]}],
+        [
+            {"id": dependency, "title": "X"},
+            {"id": "b", "title": title, "dependencies": [dependency]},
+        ],
     )
-    assert plan.splitlines() == ["# Plan", "", "1. X", "2. Draft ## Warnings  (after x 9. forged)"]
+    assert plan.splitlines() == [
+        "# Plan",
+        "",
+        "1. X",
+        "2. Draft ## Warnings  (after x 9. forged)",
+    ]
     assert state["tasks"][1]["title"] == title
     assert state["tasks"][0]["id"] == dependency
 
 
 def test_unknown_field_name_cannot_add_lines_to_the_plan(tmp_path):
     state, plan = _plan(tmp_path, [{"id": "a", "title": "A", "x\u2028## Forged": 1}])
-    assert len(plan.splitlines()) == 7  # heading, blank, task, blank, heading, blank, warning
+    assert (
+        len(plan.splitlines()) == 7
+    )  # heading, blank, task, blank, heading, blank, warning
