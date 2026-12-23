@@ -58,15 +58,21 @@ def _components(unmet: Dict[str, List[str]]) -> Dict[str, str]:
 def _pick_when_stuck(remaining: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Choose a task to force when none is ready (cycle or unknown dependency).
 
-    Only tasks whose cycle waits on nothing outside itself qualify, so no
-    dependency is broken that another choice could have honoured.
+    Only tasks whose cycle waits on nothing outside itself qualify, so a
+    dependency between different cycles is never broken. The most urgent such
+    cycle goes first. Inside a cycle the choice is a heuristic (fewest unmet
+    dependencies, then due date) and may break more edges than the minimum.
     """
     pending = {t["id"] for t in remaining}
     unmet = {t["id"]: list({d: None for d in t.get("dependencies", []) if d in pending}) for t in remaining}
     label = _components(unmet)
     waiting = {label[task_id] for task_id, deps in unmet.items() for d in deps if label[d] != label[task_id]}
     candidates = [t for t in remaining if label[t["id"]] not in waiting]
-    return min(candidates, key=lambda t: (len(unmet[t["id"]]), _due_date_key(t)))
+    urgency: Dict[str, Any] = {}
+    for t in candidates:
+        key, cycle = _due_date_key(t), label[t["id"]]
+        urgency[cycle] = min(key, urgency.get(cycle, key))
+    return min(candidates, key=lambda t: (urgency[label[t["id"]]], len(unmet[t["id"]]), _due_date_key(t)))
 
 
 def dependency_warnings(ordered: List[Dict[str, Any]]) -> List[str]:

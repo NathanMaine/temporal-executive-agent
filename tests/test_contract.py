@@ -460,3 +460,37 @@ def test_make_rejects_an_old_python_without_leaving_a_venv(tmp_path):
     assert result.returncode != 0
     assert "Python 3.10 or newer is required" in result.stderr
     assert not venv.exists()
+
+
+def test_a_more_urgent_cycle_goes_first_even_with_more_dependencies(tmp_path):
+    urgent, later = "2025-01-01", "2030-01-01"
+    state, _ = _plan(
+        tmp_path,
+        [
+            _task("x", "y", due_date=later),
+            _task("y", "x", due_date=later),
+            _task("a", "b", "c", due_date=urgent),
+            _task("b", "a", "c", due_date=urgent),
+            _task("c", "a", "b", due_date=urgent),
+        ],
+    )
+    assert _ids(state) == ["a", "b", "c", "x", "y"]
+
+
+@pytest.mark.skipif(shutil.which("make") is None, reason="needs make")
+def test_make_explains_an_existing_venv_built_with_an_old_python(tmp_path):
+    venv = tmp_path / "venv"
+    (venv / "bin").mkdir(parents=True)
+    stale = venv / "bin" / "python"
+    stale.write_text("#!/bin/sh\nexit 1\n")  # fails the version probe
+    stale.chmod(0o755)
+
+    result = subprocess.run(
+        ["make", "-C", str(PROJECT_ROOT), "install", f"VENV={venv}"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert result.returncode != 0
+    assert "Delete it and rerun" in result.stderr

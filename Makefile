@@ -14,6 +14,8 @@ $(BIN)/python:
 install: $(VENV)/.installed
 
 $(VENV)/.installed: pyproject.toml | $(BIN)/python
+	@$(BIN)/python -c 'import sys; sys.exit(sys.version_info < (3, 10))' || \
+		{ echo "$(VENV) was built with Python older than 3.10. Delete it and rerun." >&2; exit 1; }
 	$(BIN)/python -m pip install -e ".[dev]"
 	touch $@
 
