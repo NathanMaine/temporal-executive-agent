@@ -594,3 +594,26 @@ def test_output_linked_to_the_input_is_not_overwritten(tmp_path):
 
     assert tasks.read_bytes() == before
     assert not (out / "state.json").exists()
+
+
+# F9: task text cannot forge lines in plan.md
+
+_BREAKS = ["\n", "\r", "\r\n", "\x0b", "\x0c", "\x1b", "\x85", "\u2028", "\u2029"]
+
+
+@pytest.mark.parametrize("brk", _BREAKS, ids=[repr(b) for b in _BREAKS])
+def test_control_characters_cannot_add_lines_to_the_plan(tmp_path, brk):
+    title = f"Draft{brk}## Warnings"
+    dependency = f"x{brk}9. forged"
+    state, plan = _plan(
+        tmp_path,
+        [{"id": dependency, "title": "X"}, {"id": "b", "title": title, "dependencies": [dependency]}],
+    )
+    assert plan.splitlines() == ["# Plan", "", "1. X", "2. Draft ## Warnings  (after x 9. forged)"]
+    assert state["tasks"][1]["title"] == title
+    assert state["tasks"][0]["id"] == dependency
+
+
+def test_unknown_field_name_cannot_add_lines_to_the_plan(tmp_path):
+    state, plan = _plan(tmp_path, [{"id": "a", "title": "A", "x\u2028## Forged": 1}])
+    assert len(plan.splitlines()) == 7  # heading, blank, task, blank, heading, blank, warning

@@ -3,12 +3,19 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shutil
 import stat
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Sequence
+# Line breaks and other control characters would let task text forge plan entries.
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
+
+
+def _one_line(text: str) -> str:
+    return _CONTROL.sub(" ", text)
 
 
 def _due_date_key(task: Dict[str, Any]):
@@ -172,9 +179,9 @@ def write_plan(
         if due:
             meta.append(f"due {due}")
         if deps:
-            meta.append(f"after {', '.join(deps)}")
+            meta.append(f"after {_one_line(', '.join(deps))}")
         suffix = f" ({'; '.join(meta)})" if meta else ""
-        plan_lines.append(f"{idx}. {task.get('title')} {suffix}".rstrip())
+        plan_lines.append(f"{idx}. {_one_line(task['title'])} {suffix}".rstrip())
 
     if warnings:
         plan_lines += ["", "## Warnings", ""]
