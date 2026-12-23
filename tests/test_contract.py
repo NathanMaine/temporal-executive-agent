@@ -19,7 +19,12 @@ from tea.loader import load_tasks  # noqa: E402
 
 
 def _task(task_id, *deps, **extra):
-    return {"id": task_id, "title": task_id.upper(), "dependencies": list(deps), **extra}
+    return {
+        "id": task_id,
+        "title": task_id.upper(),
+        "dependencies": list(deps),
+        **extra,
+    }
 
 
 def _write(tmp_path, payload):
@@ -30,7 +35,10 @@ def _write(tmp_path, payload):
 
 def _plan(tmp_path, payload):
     out = tmp_path / "out"
-    assert main(["plan", "--tasks", str(_write(tmp_path, payload)), "--out", str(out)]) == 0
+    assert (
+        main(["plan", "--tasks", str(_write(tmp_path, payload)), "--out", str(out)])
+        == 0
+    )
     state = json.loads((out / "state.json").read_text(encoding="utf-8"))
     return state, (out / "plan.md").read_text(encoding="utf-8")
 
@@ -42,7 +50,9 @@ def _ids(state):
 # F1: dependency integrity is never violated silently
 
 
-def test_clean_input_orders_by_dependencies_then_due_date_without_warnings(tmp_path, capsys):
+def test_clean_input_orders_by_dependencies_then_due_date_without_warnings(
+    tmp_path, capsys
+):
     state, plan = _plan(
         tmp_path,
         [
@@ -136,8 +146,15 @@ def test_invalid_task_is_rejected_with_its_position_and_field(tmp_path, task, me
 
 
 def test_null_and_empty_optional_fields_get_defaults(tmp_path):
-    tasks = load_tasks(_write(tmp_path, [{"id": None, "title": None, "due_date": "", "dependencies": None}]))
-    assert tasks == [{"id": "task-1", "title": "Untitled task", "due_date": None, "dependencies": []}]
+    tasks = load_tasks(
+        _write(
+            tmp_path,
+            [{"id": None, "title": None, "due_date": "", "dependencies": None}],
+        )
+    )
+    assert tasks == [
+        {"id": "task-1", "title": "Untitled task", "due_date": None, "dependencies": []}
+    ]
 
 
 def test_integer_ids_work_end_to_end(tmp_path):
@@ -192,7 +209,12 @@ def test_unwritable_output_reports_one_line(tmp_path, capsys):
     out = tmp_path / "out"
     out.write_text("a file, not a directory")
 
-    assert main(["plan", "--tasks", str(_write(tmp_path, [_task("a")])), "--out", str(out)]) == 1
+    assert (
+        main(
+            ["plan", "--tasks", str(_write(tmp_path, [_task("a")])), "--out", str(out)]
+        )
+        == 1
+    )
     assert capsys.readouterr().err.startswith("tea: error: ")
 
 
@@ -224,7 +246,9 @@ def test_utf8_text_survives_an_ascii_locale(tmp_path):
 
 def _replan(tmp_path, payload):
     out = tmp_path / "out"
-    return main(["plan", "--tasks", str(_write(tmp_path, payload)), "--out", str(out)]), out
+    return main(
+        ["plan", "--tasks", str(_write(tmp_path, payload)), "--out", str(out)]
+    ), out
 
 
 def test_failed_write_keeps_previous_outputs_and_leaves_no_temp_files(tmp_path):
@@ -256,7 +280,10 @@ def test_rewrite_preserves_file_mode_and_symlinks(tmp_path):
     assert real.stat().st_mode & 0o777 == 0o640
 
 
-@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a non-root POSIX user")
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs a non-root POSIX user",
+)
 def test_read_only_state_is_not_overwritten(tmp_path):
     _plan(tmp_path, [_task("a")])
     state = tmp_path / "out" / "state.json"
@@ -280,14 +307,25 @@ def test_numeric_title_is_rendered_as_text(tmp_path):
 def test_space_and_t_separated_datetimes_order_by_time(tmp_path):
     state, _ = _plan(
         tmp_path,
-        [_task("late", due_date="2025-01-05 23:00"), _task("early", due_date="2025-01-05T01:00")],
+        [
+            _task("late", due_date="2025-01-05 23:00"),
+            _task("early", due_date="2025-01-05T01:00"),
+        ],
     )
     assert _ids(state) == ["early", "late"]
 
 
 def test_id_collision_does_not_shift_other_generated_ids(tmp_path):
     tasks = load_tasks(
-        _write(tmp_path, [{"title": "Design"}, {"title": "Build"}, {"id": "task-1"}, {"title": "Ship"}])
+        _write(
+            tmp_path,
+            [
+                {"title": "Design"},
+                {"title": "Build"},
+                {"id": "task-1"},
+                {"title": "Ship"},
+            ],
+        )
     )
     assert [task["id"] for task in tasks] == ["task-5", "task-2", "task-1", "task-4"]
 
@@ -451,7 +489,14 @@ def test_make_rejects_an_old_python_without_leaving_a_venv(tmp_path):
     venv = tmp_path / "venv"
 
     result = subprocess.run(
-        ["make", "-C", str(PROJECT_ROOT), "venv", f"PYTHON={old_python}", f"VENV={venv}"],
+        [
+            "make",
+            "-C",
+            str(PROJECT_ROOT),
+            "venv",
+            f"PYTHON={old_python}",
+            f"VENV={venv}",
+        ],
         capture_output=True,
         text=True,
         timeout=60,
