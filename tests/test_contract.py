@@ -1,0 +1,97 @@
+"""Completion-contract tests: see AUDIT_AND_PLAN.md section 1."""
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+SRC_ROOT = PROJECT_ROOT / "src"
+sys.path.append(str(SRC_ROOT))
+
+from tea.cli import main  # noqa: E402
+from tea.loader import load_tasks  # noqa: E402
+
+
+def _task(task_id, *deps, **extra):
+    return {"id": task_id, "title": task_id.upper(), "dependencies": list(deps), **extra}
+
+
+def _write(tmp_path, payload):
+    path = tmp_path / "tasks.json"
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def _plan(tmp_path, payload):
+    out = tmp_path / "out"
+    assert main(["plan", "--tasks", str(_write(tmp_path, payload)), "--out", str(out)]) == 0
+    state = json.loads((out / "state.json").read_text(encoding="utf-8"))
+    return state, (out / "plan.md").read_text(encoding="utf-8")
+
+
+def _ids(state):
+    return [task["id"] for task in state["tasks"]]
+
+
+# F1: dependency integrity is never violated silently
+
+
+def test_clean_input_orders_by_dependencies_then_due_date_without_warnings(tmp_path, capsys):
+    state, plan = _plan(
+        tmp_path,
+        [
+            _task("report", "outline", "data"),
+            _task("outline", due_date="2025-01-05"),
+            _task("data", due_date="2025-01-03"),
+        ],
+    )
+    assert _ids(state) == ["data", "outline", "report"]
+    assert state["warnings"] == []
+    assert "Warnings" not in plan
+    assert capsys.readouterr().err == ""
+
+
+def test_cycle_is_reported_in_state_plan_and_stderr(tmp_path, capsys):
+    state, plan = _plan(tmp_path, [_task("a", "b"), _task("b", "a")])
+    assert sorted(_ids(state)) == ["a", "b"]
+    assert len(state["warnings"]) == 1
+    assert "cycle" in state["warnings"][0]
+    assert "## Warnings" in plan
+    assert state["warnings"][0] in capsys.readouterr().err
+
+
+def test_self_dependency_is_reported(tmp_path):
+    state, _ = _plan(tmp_path, [_task("a", "a")])
+    assert len(state["warnings"]) == 1
+
+
+def test_task_downstream_of_a_cycle_waits_for_it(tmp_path):
+    state, _ = _plan(tmp_path, [_task("c", "a"), _task("a", "b"), _task("b", "a")])
+    assert _ids(state).index("c") > _ids(state).index("a")
+
+
+def test_cycle_that_depends_on_another_cycle_waits_for_it(tmp_path):
+    state, _ = _plan(
+        tmp_path,
+        [_task("c", "d", "a"), _task("d", "c"), _task("a", "b"), _task("b", "a")],
+    )
+    assert set(_ids(state)[:2]) == {"a", "b"}
+
+
+def test_unknown_dependency_is_reported_and_known_dependencies_still_hold(tmp_path):
+    state, _ = _plan(tmp_path, [_task("b", "a"), _task("a", "nope")])
+    assert _ids(state) == ["a", "b"]
+    assert len(state["warnings"]) == 1
+    assert "unknown task 'nope'" in state["warnings"][0]
+
+
+def test_duplicate_ids_are_rejected(tmp_path):
+    with pytest.raises(ValueError, match="duplicate id 'a'"):
+        load_tasks(_write(tmp_path, [_task("a"), _task("a")]))
+
+
+def test_generated_id_does_not_collide_with_explicit_id(tmp_path):
+    tasks = load_tasks(_write(tmp_path, [{"title": "no id"}, {"id": "task-1"}]))
+    assert len({task["id"] for task in tasks}) == 2
