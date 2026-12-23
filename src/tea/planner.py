@@ -27,10 +27,17 @@ def _reachable(start: str, unmet: Dict[str, List[str]]) -> Dict[str, None]:
 
 def _source_cycle(remaining: List[Dict[str, Any]], unmet: Dict[str, List[str]]) -> List[Dict[str, Any]]:
     """Tasks of a dependency cycle that waits on nothing outside itself."""
+    blocks: Dict[str, List[str]] = {task_id: [] for task_id in unmet}
+    for task_id, deps in unmet.items():
+        for dep in deps:
+            blocks[dep].append(task_id)
+
     current = remaining[0]["id"]
     while True:
         upstream = _reachable(current, unmet)
-        further = next((dep for dep in upstream if current not in _reachable(dep, unmet)), None)
+        downstream = _reachable(current, blocks)
+        # Something we wait on that does not wait on us lies further up; take the deepest.
+        further = next((dep for dep in reversed(upstream) if dep not in downstream), None)
         if further is None:
             return [t for t in remaining if t["id"] in upstream]
         current = further

@@ -23,7 +23,7 @@ Outputs: `out/state.json` (delta-ready state) and `out/plan.md` ordered by due d
 A UTF-8 JSON array of objects. Every field is optional.
 
 | Field | Format |
-|---|---|
+| --- | --- |
 | `id` | String or integer, unique. Generated as `task-N` if omitted. |
 | `title` | String. |
 | `due_date` | `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS]`, no timezone offset. |

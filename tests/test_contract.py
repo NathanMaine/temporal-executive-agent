@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -80,6 +81,15 @@ def test_cycle_that_depends_on_another_cycle_waits_for_it(tmp_path):
         [_task("c", "d", "a"), _task("d", "c"), _task("a", "b"), _task("b", "a")],
     )
     assert set(_ids(state)[:2]) == {"a", "b"}
+
+
+def test_densely_cyclic_input_finishes_quickly(tmp_path):
+    ids = [f"t{n}" for n in range(200)]
+    payload = [_task(i, *[other for other in ids if other != i]) for i in ids]
+    started = time.monotonic()
+    state, _ = _plan(tmp_path, payload)
+    assert time.monotonic() - started < 3
+    assert len(_ids(state)) == 200
 
 
 def test_unknown_dependency_is_reported_and_known_dependencies_still_hold(tmp_path):
