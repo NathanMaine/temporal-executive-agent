@@ -81,7 +81,7 @@ Deferred: F8, F9, F10, F11, F12, F13, plus:
 - **F15 (P3):** a task file with a UTF-8 byte order mark is rejected (pre-existing).
 - **F16 (P3):** inside one cycle the forced order is a heuristic and can break more edges than necessary. The minimum is the NP-hard feedback arc set problem, so this is not worth solving without a real need.
 
-- **OD-1: replanning and deltas (F6).** Needs a product definition: what a delta contains, where history lives, and how completed tasks are expressed. Until then, README lines 4 and 14 describe more than the code does.
+- **OD-1: replanning and deltas (F6).** Needs a product definition: what a delta contains, where history lives, and how completed tasks are expressed. The README was later reworded to describe only what is implemented and to list these as not built.
 - **OD-2: ordering policy (F7).** Recommendation: effective due date = the earlier of a task's own date and the effective dates of everything it blocks; tasks with no effective date go last. Moving undated tasks last *without* inheritance would make things worse, because undated blockers of urgent work would sink. Not changed here because the repo does not say where undated tasks belong.
 - **OD-3: should warnings fail the run?** F1 keeps exit 0 for cycles and unknown dependencies, preserving the deliberate best-effort fallback in the original code. A strict mode or non-zero exit is a contract change.
 - **OD-4: timezone-aware due dates.** Accepted: `YYYY-MM-DD` and `YYYY-MM-DDTHH:MM[:SS[.fff]][Z]`, with a space allowed for `T`. A `Z` value is ordered as if it had no suffix. Numeric offsets are rejected because mixed offsets would mis-order.
