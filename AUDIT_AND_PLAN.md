@@ -98,7 +98,7 @@ Deferred: F11, F10, F19, F12-F16, F20-F26.
 | `ruff format --check` | 3 files | 3 files (same pre-existing three) |
 | Fresh clone: quickstart, `make venv install test run` | pass | pass |
 
-Local runs on macOS only. This branch has not been pushed, so CI has not run on it.
+Local runs on macOS. CI on PR #3 ran at `2372b26` (Ubuntu 26.04, Python 3.11, `pytest -q` only): 83 passed. CI does not run `ruff` or `mypy` (F11).
 
 ## 7. Residual Risk
 
