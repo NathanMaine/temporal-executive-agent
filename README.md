@@ -260,9 +260,11 @@ secret formats, private IP addresses and non-example email addresses. It reads i
 frame per second of each GIF and video, with OCR. A file it cannot read counts as a finding.
 Pattern matching cannot catch every kind of secret.
 It reads `.env*` files in every folder except installed packages. Below the top folder it skips
-templates (`.env.example`, `.sample`, `.template`, `.dist`). Every value of four characters or
-more counts, so a plain one such as a port number can raise a false alarm. Files named like
-`prod.env` are not read.
+templates (`.env.example`, `.sample`, `.template`, `.dist`). A value of four characters or more
+counts wherever it appears, so a plain one such as a port number can raise a false alarm. A
+`.env` value of two or three characters counts only next to its name, as in `PIN=482` or
+`PIN: "482"`, so one quoted on its own is not caught. A user, host or git name that short counts
+as a whole word. One-character values are ignored. Files named like `prod.env` are not read.
 
 ```bash
 python scripts/demo/leak_scan.py --self-test

@@ -68,6 +68,10 @@ _MOVING = {".gif", ".mp4", ".webm"}
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # Expected in commit and tag messages, where every co-author line carries a name and address.
 _IDENTITY = {"os username", "git user.name", "git user.email"}
+# A value of 2 or 3 characters is too common to look for anywhere in the text. A name is
+# looked for as a whole word, and a `.env` value only next to its key.
+_SHORT = 4
+_SETTING = ".env setting"  # a blocklist value of the form KEY=value
 # Object ids and the author's identity, which every commit and tag carries.
 _HEADER = re.compile(
     r"^ ?(?:(?:tree|parent|object) [0-9a-f]{40,64}|(?:author|committer|tagger) [^\n]*"
@@ -121,6 +125,9 @@ def build_blocklist() -> dict[str, str]:
     """Return {value: category} for this machine. Never write this to disk."""
     home = str(Path.home())
     name = _setting("user.name")
+    above = REPO.parent.parent
+    # A short folder name is an ordinary word such as "src", not an identifier.
+    folder = above.name if above != Path.home() and len(above.name) >= _SHORT else ""
     computer = ""
     if shutil.which("scutil"):
         computer = subprocess.run(
@@ -141,10 +148,7 @@ def build_blocklist() -> dict[str, str]:
         ("hostname", computer),
         ("path above repo", str(REPO.parent)),
         ("path above repo", f"{REPO.parent.name}/{REPO.name}"),
-        (
-            "path above repo",
-            REPO.parent.parent.name if REPO.parent.parent != Path.home() else "",
-        ),
+        ("path above repo", folder),
         ("git user.name", name),
         ("git user.name", name.replace(" ", "")),
         ("git user.email", _setting("user.email")),
@@ -159,8 +163,14 @@ def build_blocklist() -> dict[str, str]:
         except OSError:  # without its values the gate cannot say a push is clean
             raise RuntimeError(f"cannot read {env_file}") from None
         for line in text.splitlines():
-            found.extend((".env value", value) for value in _env_values(line))
-    return {value: category for category, value in found if len(value) >= 4}
+            key = line.partition("=")[0].strip().removeprefix("export ").strip()
+            for value in _env_values(line):
+                if len(value) >= _SHORT:
+                    found.append((".env value", value))
+                elif key and len(value.strip()) > 1:
+                    found.append((_SETTING, f"{key}={value}"))
+    # One character, or blanks, would match nearly any text.
+    return {value: category for category, value in found if len(value.strip()) > 1}
 
 
 def _env_values(line: str) -> list[str]:
@@ -215,10 +225,25 @@ def _env_files() -> list[Path]:
     return sorted(found)
 
 
+def _found(value: str, category: str, text: str, lowered: str) -> bool:
+    if category == _SETTING:
+        key, _, short = value.partition("=")
+        # `KEY=value`, `KEY: "value"`, `env["KEY"] = 'value'`. The key keeps its case, so
+        # that `PIN` in a file is not every variable called `pin`.
+        pattern = rf"(?<!\w){re.escape(key)}[\"'\]]*\s*[:=]\s*[\"']?(?i:{re.escape(short)})(?!\w)"
+        return re.search(pattern, text) is not None
+    if len(value) >= _SHORT:
+        return value.lower() in lowered
+    word = rf"(?<![^\W_]){re.escape(value.lower())}(?![^\W_])"  # `_` ends a word too
+    return re.search(word, lowered) is not None
+
+
 def _identifiers(text: str, blocklist: dict[str, str]) -> set[str]:
     lowered = text.lower()
     return {
-        category for value, category in blocklist.items() if value.lower() in lowered
+        category
+        for value, category in blocklist.items()
+        if _found(value, category, text, lowered)
     }
 
 
@@ -255,10 +280,17 @@ def scan_bytes(data: bytes, blocklist: dict[str, str], suffix: str) -> set[str]:
             return scan_text(data.decode("utf-8"), blocklist)
         except UnicodeDecodeError:
             pass
+    # Compressed bytes spell short words by chance. A binary file that is not a picture
+    # or a video is reported whatever it holds, so only long values are searched for.
+    long = {
+        value: category
+        for value, category in blocklist.items()
+        if len(value) >= _SHORT and category != _SETTING
+    }
     runs = [run.decode("ascii") for run in re.findall(rb"[\x20-\x7e]{8,}", data)]
-    hits = scan_text("\n".join(runs), blocklist)
+    hits = scan_text("\n".join(runs), long)
     lowered = data.lower()
-    for value, category in blocklist.items():
+    for value, category in long.items():
         if any(
             value.lower().encode(encoding) in lowered
             for encoding in ("utf-8", "utf-16-le")
@@ -611,9 +643,9 @@ def self_test() -> None:
         categories
     )
     for value, category in blocklist.items():
-        assert category in scan_text(f"before {value.upper()} after", blocklist), (
-            category
-        )
+        # A setting is matched with its key as written.
+        sample = value if category == _SETTING else value.upper()
+        assert category in scan_text(f"before {sample} after", blocklist), category
 
     home = "/Users/" + "somebody"
     planted = [  # assembled from parts so this file does not trip the gate
