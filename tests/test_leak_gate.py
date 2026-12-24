@@ -541,3 +541,144 @@ def test_self_test_leaves_the_repository_named_by_git_dir_alone(tmp_path, monkey
 
     assert snapshot() == before
     assert result.returncode == 0, result.stderr
+
+
+VALUE = "zebrafish-9931"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"A={VALUE}",
+        f"A={VALUE} # prod",
+        f"A={VALUE}\t# prod",
+        f'A="{VALUE}"',
+        f'A="{VALUE}" # prod',
+        f"A='{VALUE}' # prod",
+        f'A="{VALUE}"# prod',
+        f'export A="{VALUE}"\t# the "old" one',
+        f'A="{VALUE}',  # no closing quote
+    ],
+)
+def test_an_env_value_is_read_without_quotes_or_comment(repo, line):
+    _write(repo, ".env", line + "\n")
+
+    assert leak_scan.build_blocklist().get(VALUE) == ".env value"
+
+
+@pytest.mark.parametrize(
+    ("line", "value"),
+    [
+        ('A="zebra # fish" # prod', "zebra # fish"),
+        ("A='zebra\"fish' # prod", 'zebra"fish'),
+        ('A="say \\"zebra\\" now" # prod', 'say "zebra" now'),
+        ('A="say \\"zebra\\" now" # prod', 'say \\"zebra\\" now'),
+    ],
+)
+def test_what_is_inside_the_quotes_is_kept_whole(repo, line, value):
+    _write(repo, ".env", line + "\n")
+
+    assert leak_scan.build_blocklist().get(value) == ".env value"
+
+
+def test_an_empty_env_value_with_a_comment_adds_nothing(repo):
+    _write(repo, ".env", 'A=""  # not set yet\n')
+
+    assert ".env value" not in leak_scan.build_blocklist().values()
+
+
+@pytest.mark.parametrize("name", ["services/api/.env", "services/api/.env.local"])
+def test_an_env_file_below_the_top_folder_is_read(repo, name):
+    _write(repo, name, f"A={VALUE}\n")
+
+    assert leak_scan.build_blocklist().get(VALUE) == ".env value"
+
+
+@pytest.mark.parametrize(
+    "folder",
+    [
+        "node_modules/pkg",
+        ".venv/lib",
+        "venv",
+        ".tox/py312",
+        ".nox/tests",
+        "env/lib/python3.12/site-packages/pkg",
+    ],
+)
+def test_env_files_of_installed_packages_are_not_read(repo, folder):
+    _write(repo, f"{folder}/.env", f"A={VALUE}\n")
+
+    assert VALUE not in leak_scan.build_blocklist()
+
+
+@pytest.mark.parametrize(
+    ("line", "value"),
+    [
+        (f'A="{VALUE}\\"', f"{VALUE}\\"),  # the backslash takes the closing quote
+        (f'A=""{VALUE}', VALUE),  # a shell joins the two
+        (f"A=''{VALUE}", VALUE),
+        ('A="zebra"fish-9931 # prod', "zebrafish-9931"),
+        ("A='don\\'t-tell-9931' # prod", "don't-tell-9931"),
+        (f"A='{VALUE}\\'", f"{VALUE}\\"),  # a shell keeps this backslash
+    ],
+)
+def test_an_env_line_that_is_not_one_plain_string_is_still_matched(repo, line, value):
+    _write(repo, ".env", line + "\n")
+
+    assert leak_scan.build_blocklist().get(value) == ".env value"
+
+
+@pytest.mark.parametrize("suffix", ["example", "sample", "template", "dist"])
+def test_placeholders_in_a_template_below_the_top_folder_are_not_secrets(repo, suffix):
+    _write(repo, f"services/api/.env.{suffix}", f"A={VALUE}\n")
+
+    assert VALUE not in leak_scan.build_blocklist()
+
+
+def test_a_template_in_the_top_folder_is_read_as_before(repo):
+    _write(repo, ".env.example", f"A={VALUE}\n")
+
+    assert VALUE in leak_scan.build_blocklist()
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or os.geteuid() == 0, reason="needs file permissions to apply"
+)
+def test_an_env_file_that_cannot_be_read_stops_the_gate_by_name(repo):
+    _write(repo, "data/.env", f"A={VALUE}\n")
+    (repo / "data/.env").chmod(0)
+
+    with pytest.raises(RuntimeError, match=r"cannot read .*data.\.env"):
+        leak_scan.build_blocklist()
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or os.geteuid() == 0, reason="needs file permissions to apply"
+)
+def test_a_folder_that_cannot_be_listed_is_named(repo, capsys):
+    (repo / "locked").mkdir()
+    (repo / "locked").chmod(0o300)
+    try:
+        leak_scan.build_blocklist()
+    finally:
+        (repo / "locked").chmod(0o700)
+
+    assert "locked" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or os.geteuid() == 0, reason="needs file permissions to apply"
+)
+@pytest.mark.parametrize("is_file_raises", [True, False])
+def test_an_env_file_in_a_folder_that_cannot_be_entered_stops_the_gate(
+    repo, monkeypatch, is_file_raises
+):
+    if not is_file_raises:  # Python 3.14's is_file() answers False instead
+        monkeypatch.setattr(Path, "is_file", lambda self: os.path.isfile(self))
+    _write(repo, "data/.env", f"A={VALUE}\n")
+    (repo / "data").chmod(0o600)
+    try:
+        with pytest.raises(RuntimeError, match=r"cannot read .*data.\.env"):
+            leak_scan.build_blocklist()
+    finally:
+        (repo / "data").chmod(0o700)
