@@ -69,9 +69,15 @@ Line numbers refer to commit `01da092`. Each P0-P2 row was reproduced in a throw
 | F34 | P2 | DEFERRED | Silent failure | `scripts/demo/leak_scan.py:208` | If the branch tracks a local branch, commits already on that branch are treated as pushed. | List commits not on any remote-tracking ref. | Unit test |
 | F35 | P2 | DEFERRED | Silent failure | `scripts/demo/leak_scan.py:131` | Identifiers shorter than 4 characters (a short user or host name) are dropped from the blocklist. | Match short values on word boundaries. | Unit test |
 | F36 | P2 | DEFERRED | Coverage | `scripts/demo/leak_scan.py:220-262` | Unpushed commit messages are not scanned. | Scan them for secrets, private IPs and home paths only; names and co-author addresses are expected there. | Unit test |
+| F38 | P2 | DEFERRED | Silent failure | `scripts/demo/leak_scan.py` (`_changes`, `scan_changes`) | A file that changes type, such as a symlink replaced by a picture and later removed, is skipped. Gate reports clean. | `--diff-filter=AMT`. | Unit test |
+| F39 | P2 | DEFERRED | Silent failure | `scripts/demo/leak_scan.py` (`_changes`) | `--remerge-diff` reruns a custom merge driver, so text the driver generates shows no difference. The scan also runs the driver. | Disable configured drivers for the scan. | Unit test |
+| F40 | P2 | DEFERRED | Silent failure | `scripts/demo/leak_scan.py` (git calls) | With a `git replace` ref, the gate reads the replacement and a push sends the original. | `--no-replace-objects`. | Unit test |
+| F41 | P2 | DEFERRED | Coverage | `scripts/demo/leak_scan.py` (`scan_changes`) | For LFS files only the pointer is scanned, while a push uploads the content. | Report an added pointer as unread. | Unit test |
 | F10 | P2 | DEFERRED | Performance | `src/tea/planner.py` (`sequence_tasks`) | O(n^2). 5,000 independent tasks take 2.8s, 20,000 take 47s (measured in the third pass). | Kahn's algorithm with a heap. | Timing test |
 | F11 | P2 | DEFERRED | CI blind spot | `.github/workflows/ci.yml:14-20` | Only `pytest`, only 3.11. | Add `ruff check`, `mypy src`, version matrix. | CI run |
 | F37 | P3 | DEFERRED | Output | `scripts/demo/leak_scan.py:336` | A leak in a file name is echoed in the finding's location. | Mask it. | Unit test |
+| F42 | P3 | DEFERRED | Coverage | `scripts/demo/leak_scan.py` (`scan_changes`) | The name of a readable binary file, added and later removed, is not scanned. | Scan changed file names. | Unit test |
+| F43 | P3 | DEFERRED | False positive | `scripts/demo/leak_scan.py` (`_changes`) | A merge can report content already pushed on another branch or taken from upstream. It fails closed. | Skip content that is already pushed. | Unit test |
 | F12 | P3 | DEFERRED | Cosmetic | `src/tea/planner.py` (`write_plan`) | Double space before the details. | Drop it. | Unit test |
 | F13 | P3 | DEFERRED | Hygiene | `src/tea/*.py`; `tests/test_tea_cli.py:4-6` | Format drift; `sys.path` hack; unfilled `.specify` constitution. | Clean up. | Checks |
 | F14 | P3 | DEFERRED | Scheduling | `src/tea/planner.py` (`sequence_tasks`) | A task with an unknown dependency waits until nothing else is ready. | Treat it as non-blocking. | Unit test |
@@ -93,9 +99,11 @@ In order: F30, F31, F32, F33. All are in the leak gate, which was rewritten afte
 
 An independent review of the batch found one regression in the first F30 fix: comparing a merge with its first parent re-reported already pushed content after a `git pull --no-rebase`. It now uses `--remerge-diff`, and two tests cover it and a conflict resolution.
 
+A second review of the merge scan found F38-F43 and no P1. All six were reproduced in throwaway repositories. This repository has no symlinks, replace refs, merge drivers or LFS files.
+
 ## 5. Deferred Backlog and Open Product Questions
 
-Deferred: F10-F16, F20-F26, F29, F34-F37.
+Deferred: F10-F16, F20-F26, F29, F34-F43.
 
 - **OD-1: replanning and deltas (F6).** Define what a delta contains, where history lives and how completion is expressed.
 - **OD-2: ordering policy (F7).** Recommendation: a task's effective due date is the earliest among its own and those of everything it blocks; tasks with none go last.
@@ -117,10 +125,11 @@ Deferred: F10-F16, F20-F26, F29, F34-F37.
 | `leak_scan.py --self-test`, `leak_scan.py` | pass, 0 findings | pass, 0 findings |
 | `run_demo_capture.py` | not run | completed; `docs/demo/` recaptured from the final code |
 
-These are local runs on macOS. CI (Linux, Python 3.11) runs on the pull request.
+These are local runs on macOS. CI (Linux, Python 3.11) on pull request #6 at `2bce91e`: 102 passed.
 
 ## 7. Residual Risk
 
+- With F34-F36 and F38-F42 open, a clean gate result does not prove that a push is free of leaks.
 - The gate now needs `git` 2.36 or newer when there is an unpushed merge; an older one reports "nothing scanned".
 - After a merge, what a conflict resolution keeps from either side is not reported again. Those lines are covered by the side's own commit, or were already pushed.
 - GIFs and videos are sampled at one frame per second, so text shown more briefly can be missed. OCR and pattern matching can miss things.
