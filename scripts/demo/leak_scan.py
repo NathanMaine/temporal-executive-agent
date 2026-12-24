@@ -21,6 +21,7 @@ import re
 import shutil
 import socket
 import struct
+import stat
 import subprocess
 import sys
 import tempfile
@@ -149,10 +150,12 @@ def build_blocklist() -> dict[str, str]:
         ("git user.email", _setting("user.email")),
     ]
     for env_file in _env_files():
-        try:
-            if not env_file.is_file():
-                continue  # a broken link, a socket
+        try:  # stat() raises where is_file() may only answer False (Python 3.14)
+            if not stat.S_ISREG(env_file.stat().st_mode):
+                continue  # a socket, a pipe
             text = env_file.read_text(encoding="utf-8", errors="replace")
+        except FileNotFoundError:  # a broken link
+            continue
         except OSError:  # without its values the gate cannot say a push is clean
             raise RuntimeError(f"cannot read {env_file}") from None
         for line in text.splitlines():

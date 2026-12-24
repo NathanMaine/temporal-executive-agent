@@ -669,7 +669,12 @@ def test_a_folder_that_cannot_be_listed_is_named(repo, capsys):
 @pytest.mark.skipif(
     os.name != "posix" or os.geteuid() == 0, reason="needs file permissions to apply"
 )
-def test_an_env_file_in_a_folder_that_cannot_be_entered_stops_the_gate(repo):
+@pytest.mark.parametrize("is_file_raises", [True, False])
+def test_an_env_file_in_a_folder_that_cannot_be_entered_stops_the_gate(
+    repo, monkeypatch, is_file_raises
+):
+    if not is_file_raises:  # Python 3.14's is_file() answers False instead
+        monkeypatch.setattr(Path, "is_file", lambda self: os.path.isfile(self))
     _write(repo, "data/.env", f"A={VALUE}\n")
     (repo / "data").chmod(0o600)
     try:
