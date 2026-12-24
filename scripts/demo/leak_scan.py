@@ -56,10 +56,12 @@ _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})")
 _RESERVED = re.compile(
     r"(?:^|\.)(?:example\.(?:com|org|net)|example|test|invalid)$", re.I
 )
-# The value of a `.env` line that starts with a quote, up to the quote that closes it.
-_QUOTED = re.compile(r'"((?:\\.|[^"\\])*)"' r"|'([^']*)'")
+# A `.env` value that is one quoted string, with nothing but a comment after it.
+_QUOTED = re.compile(r'(?:"((?:\\.|[^"\\])*)"' r"|'((?:\\.|[^'\\])*)')\s*(?:#.*)?")
 # Folders of installed packages, whose `.env` files are not this project's.
-_INSTALLED = {".git", "node_modules", ".venv", "venv"}
+_INSTALLED = {".git", "node_modules", "site-packages", ".venv", "venv", ".tox", ".nox"}
+# `.env` files that hold placeholders by convention.
+_TEMPLATES = {".example", ".sample", ".template", ".dist"}
 _IMAGES = {".png", ".jpg", ".jpeg", ".webp"}
 _MOVING = {".gif", ".mp4", ".webm"}
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -147,31 +149,50 @@ def build_blocklist() -> dict[str, str]:
         ("git user.email", _setting("user.email")),
     ]
     for env_file in _env_files():
-        for line in env_file.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            if not env_file.is_file():
+                continue  # a broken link, a socket
+            text = env_file.read_text(encoding="utf-8", errors="replace")
+        except OSError:  # without its values the gate cannot say a push is clean
+            raise RuntimeError(f"cannot read {env_file}") from None
+        for line in text.splitlines():
             found.extend((".env value", value) for value in _env_values(line))
     return {value: category for category, value in found if len(value) >= 4}
 
 
 def _env_values(line: str) -> list[str]:
-    """What one `.env` line sets, without its quotes or trailing comment."""
+    """What one `.env` line may set, without its quotes or trailing comment."""
     key, sep, value = line.partition("=")
     if not sep or key.lstrip().startswith("#"):
         return []
     value = value.strip()
-    quoted = _QUOTED.match(value)
-    if not quoted:
-        if value.startswith(("'", '"')):  # not closed on this line
-            return [value[1:]]
-        return [re.split(r"\s#", value)[0].strip().strip("'\"")]
-    double, single = quoted.groups()
-    if double is None:
-        return [single]
-    # A file can hold either the escaped form or the value itself.
-    return [double, re.sub(r"\\(.)", r"\1", double)]
+    quoted = _QUOTED.fullmatch(value)
+    if quoted:
+        double, single = quoted.groups()
+        inner = single if double is None else double
+        # A file can hold either the escaped form or the value itself.
+        return [inner, re.sub(r"\\(.)", r"\1", inner)]
+    bare = re.split(r"\s#", value)[0].strip()
+    # Readers disagree about stray quotes, so keep each way one might take them.
+    readings = [bare.strip("'\""), re.sub("['\"]", "", bare)]
+    if value.startswith(("'", '"')):
+        readings += [value[1:], value.strip("'\"")]
+    return readings
+
+
+def _unlisted(error: OSError) -> None:
+    print(
+        f"leak gate: could not list {error.filename}; a .env there was not read",
+        file=sys.stderr,
+    )
 
 
 def _env_files() -> list[Path]:
-    """`.env*` in every folder of every worktree: an untracked one is in only one of them."""
+    """`.env*` in every folder of every worktree: an untracked one is in only one of them.
+
+    Templates count only in a top folder. Below it they are placeholders that would block
+    the very commit that adds them.
+    """
     listed = _git("worktree", "list", "--porcelain").decode("utf-8", "replace")
     roots = {REPO} | {
         Path(line.removeprefix("worktree "))
@@ -180,10 +201,15 @@ def _env_files() -> list[Path]:
     }
     found: set[Path] = set()
     for root in roots:
-        for folder, folders, files in os.walk(root):
+        for folder, folders, files in os.walk(root, onerror=_unlisted):
             folders[:] = [name for name in folders if name not in _INSTALLED]
-            found |= {Path(folder, name) for name in files if name.startswith(".env")}
-    return sorted(path for path in found if path.is_file())
+            found |= {
+                Path(folder, name)
+                for name in files
+                if name.startswith(".env")
+                and (Path(folder) == root or Path(name).suffix not in _TEMPLATES)
+            }
+    return sorted(found)
 
 
 def _identifiers(text: str, blocklist: dict[str, str]) -> set[str]:
