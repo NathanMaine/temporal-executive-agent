@@ -1,6 +1,6 @@
 # Audit and Remediation Plan: Temporal Executive Agent
 
-Fourth pass. Audit date: 2026-12-23. Baseline commit: `01da092` (`main`). Changes are on branch `audit/fourth-pass`.
+Fourth pass. Audit date: 2026-12-23. Baseline commit: `01da092` (`main`). The pass was merged in pull request #6; F38 and F40 were fixed after it.
 
 Earlier passes, with their full records:
 
