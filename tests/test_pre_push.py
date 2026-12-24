@@ -494,7 +494,7 @@ def test_a_quoted_env_value_from_a_subfolder_blocks_the_push(work):
     assert ".env value" in _blocked(work, "origin", "main")
 
 
-@pytest.mark.parametrize("name", ["prod.env", "prod.env.local"])
+@pytest.mark.parametrize("name", ["prod.env", "prod.env.local", "prod.env-backup"])
 def test_a_value_from_a_prod_env_file_blocks_the_push(work, name):
     _write(work, ".git/info/exclude", f"scripts/\n{name}\n")
     _write(work, name, "DB_PASSWORD=" + "zebra-fish-9931\n")

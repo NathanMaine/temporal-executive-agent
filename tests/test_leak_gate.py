@@ -886,6 +886,14 @@ def test_a_file_that_is_not_the_projects_env_file_is_not_read(repo, name):
         "example.env.local",  # a filled-in copy of the template
         "load.env.sh",
         "prod.env~",  # an editor's backup
+        "prod.env-backup",
+        "prod.env_old",
+        "prod.env-20261119",
+        "prod.env copy",
+        "prod.env (copy)",
+        "prod.env2",
+        "#prod.env#",  # an editor's autosave
+        "services/api/db.env-bak~",
     ],
 )
 def test_a_file_named_something_dot_env_dot_something_is_read(repo, name):
@@ -921,6 +929,15 @@ def test_a_short_value_in_a_file_named_prod_env_local_is_read(repo):
         "env.env.d.mts",
         "vite.env.js.map",
         "setup.env.rst",
+        "config.env-vars.test.ts",
+        "app.env-loader.js",
+        "app.env-example",
+        "app.env_sample",
+        "prod.env-example.bak",
+        "prod.env-backup.enc",
+        "main.environment.md",
+        "settings.environment",
+        "node_modules/pkg/prod.env-backup",
         "node_modules/pkg/prod.env.local",
     ],
 )

@@ -259,10 +259,11 @@ and unpushed changes for your username, home path, hostname, git identity, `.env
 secret formats, private IP addresses and non-example email addresses. It reads images, and one
 frame per second of each GIF and video, with OCR. A file it cannot read counts as a finding.
 Pattern matching cannot catch every kind of secret.
-It reads `.env*`, `*.env` and `*.env.*` files, such as `prod.env.local`, in every folder except
-installed packages. It skips templates named like `example.env`, `app.sample.env` or
+It reads `.env*` and `*.env` files in every folder except installed packages, and copies of
+them, such as `prod.env.local` or `prod.env-backup`: any name where `.env` is followed by
+something other than a letter. It skips templates named like `example.env`, `app.sample.env` or
 `secrets.env.example`, and, below the top folder, `.env.example`, `.env.sample`, `.env.template`
-and `.env.dist`. Among `*.env.*` names it also skips other templates, such as `app.env.j2`,
+and `.env.dist`. Among copies it also skips other templates, such as `app.env.j2`,
 encrypted files, such as `prod.env.sops`, and names that end like JavaScript, TypeScript, Python
 or documentation, such as `next.env.d.ts`. From each file it takes `KEY=value` lines, so a value
 written as `KEY: value` is not read. An env file that you commit on purpose counts too, so a
