@@ -875,6 +875,48 @@ def test_a_file_that_is_not_the_projects_env_file_is_not_read(repo, name):
     assert VALUE not in leak_scan.build_blocklist()
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "prod.env.local",
+        "app.env.production",
+        "services/api/db.env.bak",
+        "config.env.bak-cutover-20261119-215106",  # a suffix no list would name
+        "PROD.ENV.LOCAL",
+        "example.env.local",  # a filled-in copy of the template
+    ],
+)
+def test_a_file_named_something_dot_env_dot_something_is_read(repo, name):
+    _write(repo, name, f"A={VALUE}\n")
+
+    assert leak_scan.build_blocklist().get(VALUE) == ".env value"
+
+
+def test_a_short_value_in_a_file_named_prod_env_local_is_read(repo):
+    _write(repo, "prod.env.local", "PIN=482\n")
+
+    assert leak_scan.build_blocklist().get("PIN=482") == ".env setting"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "secrets.env.example",
+        "app.env.sample",
+        "app.env.local.template",
+        "prod.env.dist",
+        "next.env.d.ts",
+        "test.env.py",
+        "setup.env.md",
+        "node_modules/pkg/prod.env.local",
+    ],
+)
+def test_a_template_or_source_file_with_env_in_its_name_is_not_read(repo, name):
+    _write(repo, name, f"A={VALUE}\n")
+
+    assert VALUE not in leak_scan.build_blocklist()
+
+
 @pytest.mark.parametrize("name", ["PROD.ENV", "prod.Env", ".ENV"])
 def test_an_env_file_named_in_capitals_is_read(repo, name):
     _write(repo, name, f"A={VALUE}\n")

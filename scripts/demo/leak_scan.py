@@ -65,6 +65,8 @@ _UNPRINTABLE = re.compile("[\x00-\x08\x0e-\x1f\x7f\ufffd]")
 _INSTALLED = {".git", "node_modules", "site-packages", ".venv", "venv", ".tox", ".nox"}
 # `.env` files that hold placeholders by convention.
 _TEMPLATES = {".example", ".sample", ".template", ".dist"}
+# What follows `.env.` in the name of source or documentation, as in `next.env.d.ts`.
+_CODE = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".py", ".md"}
 _IMAGES = {".png", ".jpg", ".jpeg", ".webp"}
 _MOVING = {".gif", ".mp4", ".webm"}
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -222,15 +224,16 @@ def _unlisted(error: OSError) -> None:
 
 
 def _is_env_file(name: str, top: bool) -> bool:
-    """`.env*` and `*.env`, less the templates that only hold placeholders."""
+    """`.env*`, `*.env` and `*.env.*`, less templates, source and documentation."""
     name = name.lower()  # `PROD.ENV` holds secrets too
     if name.startswith(".env"):
         # A top folder's `.env.example` is read all the same, as it always has been.
         return top or Path(name).suffix not in _TEMPLATES
-    if not name.endswith(".env"):
-        return False
-    kind = re.split(r"[._-]", name.removesuffix(".env"))[-1]
-    return f".{kind}" not in _TEMPLATES  # `example.env`, `app.sample.env`
+    if name.endswith(".env"):
+        kind = re.split(r"[._-]", name.removesuffix(".env"))[-1]
+        return f".{kind}" not in _TEMPLATES  # `example.env`, `app.sample.env`
+    # `prod.env.local`, `config.env.bak-2026`: a copy can have any ending.
+    return ".env." in name and Path(name).suffix not in _TEMPLATES | _CODE
 
 
 def _env_files() -> list[Path]:
