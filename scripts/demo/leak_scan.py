@@ -59,6 +59,8 @@ _RESERVED = re.compile(
 )
 # A `.env` value that is one quoted string, with nothing but a comment after it.
 _QUOTED = re.compile(r'(?:"((?:\\.|[^"\\])*)"' r"|'((?:\\.|[^'\\])*)')\s*(?:#.*)?")
+# Control characters and undecodable bytes.
+_UNPRINTABLE = re.compile("[\x00-\x08\x0e-\x1f\x7f\ufffd]")
 # Folders of installed packages, whose `.env` files are not this project's.
 _INSTALLED = {".git", "node_modules", "site-packages", ".venv", "venv", ".tox", ".nox"}
 # `.env` files that hold placeholders by convention.
@@ -164,13 +166,18 @@ def build_blocklist() -> dict[str, str]:
         try:  # stat() raises where is_file() may only answer False (Python 3.14)
             if not stat.S_ISREG(env_file.stat().st_mode):
                 continue  # a socket, a pipe
-            text = env_file.read_text(encoding="utf-8-sig", errors="replace")
+            data = env_file.read_bytes()
         except FileNotFoundError:  # a broken link
             continue
         except OSError:  # without its values the gate cannot say a push is clean
             raise RuntimeError(f"cannot read {env_file}") from None
+        utf16 = data.startswith((b"\xff\xfe", b"\xfe\xff"))  # byte order marks
+        text = data.decode("utf-16" if utf16 else "utf-8-sig", "replace")
         template = env_file.suffix in _TEMPLATES  # its short values are placeholders
+        binary = "\0" in text  # a texture, say: read only the lines that look like text
         for line in text.splitlines():
+            if binary and _UNPRINTABLE.search(line):
+                continue
             key = re.sub(r"^\s*export\s+", "", line.partition("=")[0]).strip()
             for value in _env_values(line):
                 if len(value) >= _SHORT:
@@ -214,12 +221,20 @@ def _unlisted(error: OSError) -> None:
     )
 
 
-def _env_files() -> list[Path]:
-    """`.env*` in every folder of every worktree: an untracked one is in only one of them.
+def _is_env_file(name: str, top: bool) -> bool:
+    """`.env*` and `*.env`, less the templates that only hold placeholders."""
+    name = name.lower()  # `PROD.ENV` holds secrets too
+    if name.startswith(".env"):
+        # A top folder's `.env.example` is read all the same, as it always has been.
+        return top or Path(name).suffix not in _TEMPLATES
+    if not name.endswith(".env"):
+        return False
+    kind = re.split(r"[._-]", name.removesuffix(".env"))[-1]
+    return f".{kind}" not in _TEMPLATES  # `example.env`, `app.sample.env`
 
-    Templates count only in a top folder. Below it they are placeholders that would block
-    the very commit that adds them.
-    """
+
+def _env_files() -> list[Path]:
+    """Env files in every folder of every worktree: an untracked one is in only one of them."""
     listed = _git("worktree", "list", "--porcelain").decode("utf-8", "replace")
     roots = {REPO} | {
         Path(line.removeprefix("worktree "))
@@ -230,12 +245,8 @@ def _env_files() -> list[Path]:
     for root in roots:
         for folder, folders, files in os.walk(root, onerror=_unlisted):
             folders[:] = [name for name in folders if name not in _INSTALLED]
-            found |= {
-                Path(folder, name)
-                for name in files
-                if name.startswith(".env")
-                and (Path(folder) == root or Path(name).suffix not in _TEMPLATES)
-            }
+            top = Path(folder) == root
+            found |= {Path(folder, name) for name in files if _is_env_file(name, top)}
     return sorted(found)
 
 
