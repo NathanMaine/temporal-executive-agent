@@ -259,6 +259,8 @@ and unpushed changes for your username, home path, hostname, git identity, `.env
 secret formats, private IP addresses and non-example email addresses. It reads images, and one
 frame per second of each GIF and video, with OCR. A file it cannot read counts as a finding.
 Pattern matching cannot catch every kind of secret.
+It reads `.env*` files in every folder except `node_modules`, `.venv` and `venv`. Every value of
+four characters or more counts, so a plain one such as a port number can raise a false alarm.
 
 ```bash
 python scripts/demo/leak_scan.py --self-test

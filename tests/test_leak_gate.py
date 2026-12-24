@@ -541,3 +541,61 @@ def test_self_test_leaves_the_repository_named_by_git_dir_alone(tmp_path, monkey
 
     assert snapshot() == before
     assert result.returncode == 0, result.stderr
+
+
+VALUE = "zebrafish-9931"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"A={VALUE}",
+        f"A={VALUE} # prod",
+        f"A={VALUE}\t# prod",
+        f'A="{VALUE}"',
+        f'A="{VALUE}" # prod',
+        f"A='{VALUE}' # prod",
+        f'A="{VALUE}"# prod',
+        f'export A="{VALUE}"\t# the "old" one',
+        f'A="{VALUE}',  # no closing quote
+    ],
+)
+def test_an_env_value_is_read_without_quotes_or_comment(repo, line):
+    _write(repo, ".env", line + "\n")
+
+    assert leak_scan.build_blocklist().get(VALUE) == ".env value"
+
+
+@pytest.mark.parametrize(
+    ("line", "value"),
+    [
+        ('A="zebra # fish" # prod', "zebra # fish"),
+        ("A='zebra\"fish' # prod", 'zebra"fish'),
+        ('A="say \\"zebra\\" now" # prod', 'say "zebra" now'),
+        ('A="say \\"zebra\\" now" # prod', 'say \\"zebra\\" now'),
+    ],
+)
+def test_what_is_inside_the_quotes_is_kept_whole(repo, line, value):
+    _write(repo, ".env", line + "\n")
+
+    assert leak_scan.build_blocklist().get(value) == ".env value"
+
+
+def test_an_empty_env_value_with_a_comment_adds_nothing(repo):
+    _write(repo, ".env", 'A=""  # not set yet\n')
+
+    assert ".env value" not in leak_scan.build_blocklist().values()
+
+
+@pytest.mark.parametrize("name", ["services/api/.env", "services/api/.env.local"])
+def test_an_env_file_below_the_top_folder_is_read(repo, name):
+    _write(repo, name, f"A={VALUE}\n")
+
+    assert leak_scan.build_blocklist().get(VALUE) == ".env value"
+
+
+@pytest.mark.parametrize("folder", ["node_modules/pkg", ".venv/lib", "venv"])
+def test_env_files_of_installed_packages_are_not_read(repo, folder):
+    _write(repo, f"{folder}/.env", f"A={VALUE}\n")
+
+    assert VALUE not in leak_scan.build_blocklist()

@@ -56,6 +56,10 @@ _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})")
 _RESERVED = re.compile(
     r"(?:^|\.)(?:example\.(?:com|org|net)|example|test|invalid)$", re.I
 )
+# The value of a `.env` line that starts with a quote, up to the quote that closes it.
+_QUOTED = re.compile(r'"((?:\\.|[^"\\])*)"' r"|'([^']*)'")
+# Folders of installed packages, whose `.env` files are not this project's.
+_INSTALLED = {".git", "node_modules", ".venv", "venv"}
 _IMAGES = {".png", ".jpg", ".jpeg", ".webp"}
 _MOVING = {".gif", ".mp4", ".webm"}
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -144,24 +148,42 @@ def build_blocklist() -> dict[str, str]:
     ]
     for env_file in _env_files():
         for line in env_file.read_text(encoding="utf-8", errors="replace").splitlines():
-            key, sep, value = line.partition("=")
-            if sep and not key.lstrip().startswith("#"):
-                value = value.strip()
-                if not value.startswith(("'", '"')):
-                    value = value.split(" #")[0].strip()
-                found.append((".env value", value.strip("'\"")))
+            found.extend((".env value", value) for value in _env_values(line))
     return {value: category for category, value in found if len(value) >= 4}
 
 
+def _env_values(line: str) -> list[str]:
+    """What one `.env` line sets, without its quotes or trailing comment."""
+    key, sep, value = line.partition("=")
+    if not sep or key.lstrip().startswith("#"):
+        return []
+    value = value.strip()
+    quoted = _QUOTED.match(value)
+    if not quoted:
+        if value.startswith(("'", '"')):  # not closed on this line
+            return [value[1:]]
+        return [re.split(r"\s#", value)[0].strip().strip("'\"")]
+    double, single = quoted.groups()
+    if double is None:
+        return [single]
+    # A file can hold either the escaped form or the value itself.
+    return [double, re.sub(r"\\(.)", r"\1", double)]
+
+
 def _env_files() -> list[Path]:
-    """`.env*` at the top of every worktree: an untracked one is in only one of them."""
+    """`.env*` in every folder of every worktree: an untracked one is in only one of them."""
     listed = _git("worktree", "list", "--porcelain").decode("utf-8", "replace")
     roots = {REPO} | {
         Path(line.removeprefix("worktree "))
         for line in listed.splitlines()
         if line.startswith("worktree ")
     }
-    return [path for root in roots for path in root.glob(".env*") if path.is_file()]
+    found: set[Path] = set()
+    for root in roots:
+        for folder, folders, files in os.walk(root):
+            folders[:] = [name for name in folders if name not in _INSTALLED]
+            found |= {Path(folder, name) for name in files if name.startswith(".env")}
+    return sorted(path for path in found if path.is_file())
 
 
 def _identifiers(text: str, blocklist: dict[str, str]) -> set[str]:

@@ -483,3 +483,12 @@ def test_git_failing_before_the_scan_is_reported_as_a_finding(work, tmp_path):
 
     assert result.returncode == 1
     assert "LEAK nothing scanned" in result.stdout, result.stderr
+
+
+def test_a_quoted_env_value_from_a_subfolder_blocks_the_push(work):
+    value = "zzqq" + "value12345"
+    _write(work, "services/.env", f'API_TOKEN="{value}" # prod\n')
+    _write(work, ".git/info/exclude", "scripts/\n.env\n")
+    _change(work, f"token = '{value}'\n")
+
+    assert ".env value" in _blocked(work, "origin", "main")

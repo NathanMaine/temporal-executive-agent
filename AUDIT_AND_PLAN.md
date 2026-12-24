@@ -70,7 +70,7 @@ Line numbers refer to commit `01da092`. Each P0-P2 row was reproduced in a throw
 | F7 | P1 | OPEN DECISION | Scheduling policy | `src/tea/planner.py` (`_due_date_key`, `sequence_tasks`) | Undated tasks go first; blockers do not inherit urgency. README documents this. | OD-2 | n/a |
 | F49 | P2 | COMPLETED | Silent failure | `scripts/demo/leak_scan.py` (`_changes`) | Nothing ran the gate on a push, and it read only the current branch, so another branch, a tag or a ref name was never checked. | A `pre-push` hook that scans what the push sends. | `pytest tests/test_pre_push.py` |
 | F50 | P2 | COMPLETED | Command execution | `.specify/scripts/bash/` | Three unused scripts ran text from the branch name as shell. | Remove the unused Spec Kit scaffolding. | Files removed |
-| F51 | P2 | DEFERRED | Silent failure | `scripts/demo/leak_scan.py` (`build_blocklist`) | A quoted `.env` value followed by a comment is never matched, and a `.env` below the top folder is not read. The hook has this too. | Take the text between the quotes; search subfolders. | Unit test |
+| F51 | P2 | COMPLETED | Silent failure | `scripts/demo/leak_scan.py` (`build_blocklist`) | A quoted `.env` value followed by a comment is never matched, and a `.env` below the top folder is not read. The hook had this too. | Take the text between the quotes; search subfolders, not installed packages. | `pytest tests/test_leak_gate.py tests/test_pre_push.py -k "env or quotes"` |
 | F34 | P2 | DEFERRED (hook: COMPLETED) | Silent failure | `scripts/demo/leak_scan.py:208` | If the branch tracks a local branch, commits already on that branch are treated as pushed. | List commits not on any remote-tracking ref. | Unit test |
 | F35 | P2 | DEFERRED | Silent failure | `scripts/demo/leak_scan.py:131` | Identifiers shorter than 4 characters (a short user or host name) are dropped from the blocklist. | Match short values on word boundaries. | Unit test |
 | F36 | P2 | DEFERRED (hook: COMPLETED) | Coverage | `scripts/demo/leak_scan.py:220-262` | Unpushed commit messages are not scanned. | Scan them for secrets, private IPs and home paths only; names and co-author addresses are expected there. | Unit test |
@@ -113,7 +113,7 @@ A second review of the merge scan found F38-F43 and no P1. All six were reproduc
 
 ## 5. Deferred Backlog and Open Product Questions
 
-Deferred: F10-F16, F20-F26, F29, F34-F37, F39, F41, F43, F47, F48, F51. F34 and F36 remain only in a manual run.
+Deferred: F10-F16, F20-F26, F29, F34-F37, F39, F41, F43, F47, F48. F34 and F36 remain only in a manual run.
 
 - **OD-1: replanning and deltas (F6).** Define what a delta contains, where history lives and how completion is expressed.
 - **OD-2: ordering policy (F7).** Recommendation: a task's effective due date is the earliest among its own and those of everything it blocks; tasks with none go last.
@@ -139,7 +139,7 @@ These are local runs on macOS. CI (Linux, Python 3.11) on pull request #6 at `2b
 
 ## 7. Residual Risk
 
-- With F35, F39, F41, F47 and F51 open, a clean hook result does not prove that a push is free of leaks. A manual run also has F34, F36 and F49.
+- With F35, F39, F41 and F47 open, a clean hook result does not prove that a push is free of leaks. A manual run also has F34, F36 and F49.
 - The hook is local to a clone where it was installed, and `git push --no-verify` skips it. Nothing on the server or in CI repeats the check.
 - The gate now needs `git` 2.36 or newer when there is an unpushed merge; an older one reports "nothing scanned".
 - After a merge, what a conflict resolution keeps from either side is not reported again. Those lines are covered by the side's own commit, or were already pushed.
