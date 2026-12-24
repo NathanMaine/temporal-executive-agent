@@ -1,12 +1,14 @@
 """Leak gate for publishable files: local identity, secrets, private IPs, real emails.
 
-It reads the README, docs/, scripts/demo/, untracked files, and what is staged, modified or
-committed but not pushed. Anything it cannot read is reported, never passed over. Identifiers
-are collected from this machine at run time and held in memory only. Findings name the
-category and the location, never the matched value.
+Run by hand, it reads the README, docs/, scripts/demo/, untracked files, and what is staged,
+modified or committed but not pushed. As a git pre-push hook it reads what that push sends.
+Anything it cannot read is reported, never passed over. Identifiers are collected from this
+machine at run time and held in memory only. Findings name the category and the location,
+never the matched value.
 
-    python scripts/demo/leak_scan.py              # scan; needs git, tesseract and ffmpeg
-    python scripts/demo/leak_scan.py --self-test  # prove the gate catches planted leaks
+    python scripts/demo/leak_scan.py                 # scan; needs git, tesseract and ffmpeg
+    python scripts/demo/leak_scan.py --install-hook  # scan every push from this clone
+    python scripts/demo/leak_scan.py --self-test     # prove the gate catches planted leaks
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ import subprocess
 import sys
 import tempfile
 import zlib
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -57,9 +59,21 @@ _RESERVED = re.compile(
 _IMAGES = {".png", ".jpg", ".jpeg", ".webp"}
 _MOVING = {".gif", ".mp4", ".webm"}
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+# Expected in commit and tag messages, where every co-author line carries a name and address.
+_IDENTITY = {"os username", "git user.name", "git user.email"}
+# Object ids and the author's identity, which every commit and tag carries.
+_HEADER = re.compile(
+    r"^ ?(?:(?:tree|parent|object) [0-9a-f]{40,64}|(?:author|committer|tagger) [^\n]*"
+    r" <[^<>\n]*> \d+ [+-]\d{4})$",
+    re.M,
+)
+_HOOK = """#!/bin/sh
+# Leak gate. Installed by: python3 scripts/demo/leak_scan.py --install-hook
+exec python3 "$(git rev-parse --show-toplevel)/scripts/demo/leak_scan.py" --pre-push "$@"
+"""
 
 
-def _git(*args: str, ok: tuple[int, ...] = (0,)) -> bytes:
+def _git(*args: str, ok: tuple[int, ...] = (0,), data: bytes | None = None) -> bytes:
     if not shutil.which("git"):
         raise RuntimeError("git is not installed")
     result = subprocess.run(
@@ -73,6 +87,7 @@ def _git(*args: str, ok: tuple[int, ...] = (0,)) -> bytes:
         ],
         cwd=REPO,
         capture_output=True,
+        input=data,
         timeout=120,
     )
     if result.returncode not in ok:
@@ -127,7 +142,7 @@ def build_blocklist() -> dict[str, str]:
         ("git user.name", name.replace(" ", "")),
         ("git user.email", _setting("user.email")),
     ]
-    for env_file in REPO.glob(".env*"):
+    for env_file in _env_files():
         for line in env_file.read_text(encoding="utf-8", errors="replace").splitlines():
             key, sep, value = line.partition("=")
             if sep and not key.lstrip().startswith("#"):
@@ -136,6 +151,17 @@ def build_blocklist() -> dict[str, str]:
                     value = value.split(" #")[0].strip()
                 found.append((".env value", value.strip("'\"")))
     return {value: category for category, value in found if len(value) >= 4}
+
+
+def _env_files() -> list[Path]:
+    """`.env*` at the top of every worktree: an untracked one is in only one of them."""
+    listed = _git("worktree", "list", "--porcelain").decode("utf-8", "replace")
+    roots = {REPO} | {
+        Path(line.removeprefix("worktree "))
+        for line in listed.splitlines()
+        if line.startswith("worktree ")
+    }
+    return [path for root in roots for path in root.glob(".env*") if path.is_file()]
 
 
 def _identifiers(text: str, blocklist: dict[str, str]) -> set[str]:
@@ -218,14 +244,18 @@ def _changes() -> Iterator[tuple[str, list[str]]]:
             break
     for line in _git("rev-list", "--parents", *commits).decode().splitlines():
         sha, *parents = line.split()
-        how = ["--root", sha]
-        if len(parents) == 2:
-            # A merge shows no diff by default. This one holds what the merge itself changed,
-            # not what either side already had.
-            how = ["--remerge-diff", sha]
-        elif len(parents) > 2:
-            how = [parents[0], sha]  # no remerge for an octopus: report more, not less
-        yield f"unpushed commit {sha[:7]}", ["diff-tree", "-r", "--no-commit-id", *how]
+        yield f"unpushed commit {sha[:7]}", _commit_diff(sha, parents)
+
+
+def _commit_diff(sha: str, parents: list[str]) -> list[str]:
+    how = ["--root", sha]
+    if len(parents) == 2:
+        # A merge shows no diff by default. This one holds what the merge itself changed,
+        # not what either side already had.
+        how = ["--remerge-diff", sha]
+    elif len(parents) > 2:
+        how = [parents[0], sha]  # no remerge for an octopus: report more, not less
+    return ["diff-tree", "-r", "--no-commit-id", *how]
 
 
 def _changed(args: list[str], plain: list[str]) -> Iterator[tuple[str, str, str]]:
@@ -242,12 +272,16 @@ def _changed(args: list[str], plain: list[str]) -> Iterator[tuple[str, str, str]
         yield name, mode, blob
 
 
-def scan_changes(blocklist: dict[str, str], pictures: dict[bytes, str]) -> set[str]:
+def scan_changes(
+    blocklist: dict[str, str],
+    pictures: dict[bytes, str],
+    changes: Iterable[tuple[str, list[str]]] | None = None,
+) -> set[str]:
     """Scan added text and changed binaries. Changed pictures are collected for OCR."""
     findings: set[str] = set()
     # Color codes would hide the leading "+" of every added line.
     plain = ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"]
-    for label, args in _changes():
+    for label, args in _changes() if changes is None else changes:
         patch = _git(*args, "-p", "--unified=0", *plain)
         # Only added lines: removed and context lines are already in the repository.
         added = b"\n".join(
@@ -264,6 +298,9 @@ def scan_changes(blocklist: dict[str, str], pictures: dict[bytes, str]) -> set[s
             entry[4:] for entry in stats.split("\0") if entry.startswith("-\t-\t")
         }
         for name, mode, blob in _changed(args, plain):
+            findings |= {
+                f"{label}: {hit} in a file name" for hit in scan_text(name, blocklist)
+            }
             if mode == "160000":
                 continue  # a submodule's content is not pushed
             path = REPO / name
@@ -393,6 +430,117 @@ def gate(blocklist: dict[str, str]) -> tuple[list[str], dict[str, int]]:
     picture_findings, counts["ocr images"] = scan_pictures(files, blocklist, changed)
     counts["files"] = len(files)
     return sorted(findings | picture_findings), counts
+
+
+def _scan_published(where: str, text: str, blocklist: dict[str, str]) -> set[str]:
+    """Scan a ref name, commit or tag, where the author's own name is expected."""
+    known = {v: c for v, c in blocklist.items() if c not in _IDENTITY}
+    hits = scan_text(text, known) - {"non-reserved email"}
+    return {f"{where}: {hit}" for hit in hits}
+
+
+def _without_headers(data: bytes) -> str:
+    """A raw commit or tag, less the id and identity lines above its message."""
+    head, blank, message = data.decode("utf-8", "replace").partition("\n\n")
+    return _HEADER.sub("", head) + blank + message
+
+
+def _remote_has(name: str, url: str) -> list[str]:
+    """What the pushed-to repository holds, or nothing if we cannot be sure to ask that one.
+
+    `url` has been through git's URL rewriting once, so asking by URL could rewrite it again.
+    The name is tried first because it carries the remote's own connection settings.
+    """
+    try:
+        for target in (name, url):
+            found = _git("ls-remote", "--get-url", "--", target)
+            if found.decode("utf-8", "replace").strip() == url:
+                listed = _git("ls-remote", "--", target).decode("utf-8", "replace")
+                return [line.split("\t")[0] for line in listed.splitlines()]
+    except RuntimeError:
+        pass  # leaving nothing out only means that more is scanned
+    return []
+
+
+def gate_push(
+    name: str, url: str, lines: list[str], blocklist: dict[str, str]
+) -> tuple[list[str], dict[str, int]]:
+    """Scan what one push sends. The arguments are what git gives a pre-push hook."""
+    findings: set[str] = set()
+    pictures: dict[bytes, str] = {}
+    counts = {"commits": 0, "ocr images": 0}
+    tips: list[str] = []
+    held: list[str] = []  # what the remote reports having
+    try:
+        for line in lines:
+            # From the right: the local side is what was typed, and may hold spaces.
+            _, tip, ref, theirs = line.rsplit(" ", 3)
+            if theirs.strip("0"):
+                held.append(theirs)  # reported by the connection doing the push
+            if not tip.strip("0"):
+                continue  # deleting a ref sends nothing
+            # A branch name can have a `home` segment without being anyone's home folder.
+            findings |= _scan_published("ref name", ref, blocklist) - {
+                "ref name: home path"
+            }
+            kind = _git("cat-file", "-t", tip).strip()
+            while kind == b"tag":
+                # The whole object: its stored name need not match the ref.
+                raw = _git("cat-file", "tag", tip)
+                body = _without_headers(raw)
+                findings |= _scan_published(f"tag message {tip[:7]}", body, blocklist)
+                tip = raw.split()[1].decode("ascii")  # "object <sha>"
+                kind = _git("cat-file", "-t", tip).strip()
+            if kind == b"commit":
+                tips.append(tip)
+            else:
+                findings.add(
+                    f"tag {tip[:7]}: a file or tree, which the gate cannot scan"
+                )
+        commits: dict[str, list[str]] = {}  # sha: parents
+        if tips:
+            # Objects the remote reports but this clone lacks are ignored: more is scanned.
+            revs = tips + [f"^{sha}" for sha in held + _remote_has(name, url)]
+            rows = _git(
+                "rev-list",
+                "--parents",
+                "--ignore-missing",
+                "--stdin",
+                data="\n".join(revs).encode(),
+            )
+            for row in rows.decode().splitlines():
+                sha, *parents = row.split()
+                commits[sha] = parents
+        for sha in commits:
+            # The raw object. A formatted message can be re-encoded out of recognition,
+            # and leaves out headers such as a merged tag's message.
+            body = _without_headers(_git("cat-file", "commit", sha))
+            findings |= _scan_published(f"commit message {sha[:7]}", body, blocklist)
+        changes = [
+            (f"pushed commit {sha[:7]}", _commit_diff(sha, parents))
+            for sha, parents in commits.items()
+        ]
+        findings |= scan_changes(blocklist, pictures, changes)
+    except (RuntimeError, ValueError, IndexError) as exc:
+        return [f"nothing scanned: {exc}"], counts
+    picture_findings, counts["ocr images"] = scan_pictures([], blocklist, pictures)
+    counts["commits"] = len(commits)
+    return sorted(findings | picture_findings), counts
+
+
+def install_hook() -> Path:
+    """Make git run the gate before every push from this clone."""
+    if _setting("core.hooksPath"):
+        raise RuntimeError(
+            "core.hooksPath is set; add the gate to the hooks there by hand"
+        )
+    hook = REPO / _git("rev-parse", "--git-path", "hooks/pre-push").decode().strip()
+    if hook.exists() and hook.read_bytes() != _HOOK.encode():
+        raise RuntimeError(f"{hook} already exists and was not written by the gate")
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    hook.write_bytes(_HOOK.encode())
+    hook.chmod(0o755)
+    return hook
 
 
 def _chunk(kind: bytes, body: bytes) -> bytes:
@@ -538,9 +686,45 @@ def self_test() -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--self-test", action="store_true")
-    if parser.parse_args().self_test:
+    parser.add_argument("--install-hook", action="store_true")
+    parser.add_argument(
+        "--pre-push", nargs=2, metavar=("REMOTE", "URL"), help="run as the git hook"
+    )
+    args = parser.parse_args()
+    if args.self_test:
         self_test()
         return 0
+    if args.install_hook:
+        try:
+            print(f"hook installed at {install_hook()}")
+        except RuntimeError as exc:
+            print(f"not installed: {exc}", file=sys.stderr)
+            return 1
+        return 0
+    if args.pre_push:
+        # Only "\n" ends a line: a revision typed with other separators stays whole.
+        lines = [line for line in sys.stdin.read().split("\n") if line]
+        name, url = args.pre_push
+        try:
+            findings, counts = gate_push(name, url, lines, build_blocklist())
+        except RuntimeError as exc:  # git failed while identifiers were being collected
+            findings, counts = (
+                [f"nothing scanned: {exc}"],
+                {"commits": 0, "ocr images": 0},
+            )
+        for finding in findings:
+            print(f"LEAK {finding}")
+        print(
+            f"leak gate: scanned {counts['commits']} pushed commits, "
+            f"{counts['ocr images']} OCR frames: {len(findings)} findings"
+        )
+        if findings:
+            print(
+                "leak gate: push blocked. If a finding is in history the remote already "
+                "has, run `git fetch` and push again.",
+                file=sys.stderr,
+            )
+        return 1 if findings else 0
     findings, counts = gate(build_blocklist())
     for finding in findings:
         print(f"LEAK {finding}")
