@@ -68,13 +68,15 @@ _TEMPLATES = {".example", ".sample", ".template", ".dist"}
 # `.env` with no letter after it, and then more: a copy of an env file. The next letter or digit
 # starts what the copy is called, as `backup` does in `prod.env-backup`.
 _COPY = re.compile(r"\.env(?![a-z])[^a-z0-9]*")
-# Any of these in a copy's name marks a template, as in `app.env.j2` or `app.env.example.bak`.
+# One of these between dots, or as the last word, marks a copy as a template, as in
+# `app.env.example.bak` or `app.env-local-example`.
 _FILLED_LATER = {name.removeprefix(".") for name in _TEMPLATES} | set(
     "j2 jinja jinja2 tmpl tpl tftpl erb ctmpl".split()
 )
 # A copy's name that ends in one of these is source, documentation or encrypted.
 _NOT_COPIES = set(
-    "js jsx mjs cjs ts tsx mts cts map py pyi md mdx rst enc encrypted sops gpg asc age".split()
+    "js jsx mjs cjs ts tsx mts cts map py pyi go rs rb java kt php cs swift vue svelte "
+    "svg html md mdx rst enc encrypted sops gpg asc age".split()
 )
 _IMAGES = {".png", ".jpg", ".jpeg", ".webp"}
 _MOVING = {".gif", ".mp4", ".webm"}
@@ -245,8 +247,10 @@ def _is_env_file(name: str, top: bool) -> bool:
     copy = _COPY.search(name)
     if not copy:  # `main.environment.md` is something else
         return False
-    parts = name[copy.end() :].split(".")
-    return _FILLED_LATER.isdisjoint(parts) and parts[-1] not in _NOT_COPIES
+    called = name[copy.end() :]
+    parts = called.split(".")
+    marks = parts + re.findall(r"[a-z0-9]+", called)[-1:]
+    return _FILLED_LATER.isdisjoint(marks) and parts[-1] not in _NOT_COPIES
 
 
 def _env_files() -> list[Path]:

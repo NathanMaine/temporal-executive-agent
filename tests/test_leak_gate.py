@@ -894,6 +894,8 @@ def test_a_file_that_is_not_the_projects_env_file_is_not_read(repo, name):
         "prod.env2",
         "#prod.env#",  # an editor's autosave
         "services/api/db.env-bak~",
+        "load.env-prod.sh",
+        "prod.env-before-template-change",  # only the last word names a template
     ],
 )
 def test_a_file_named_something_dot_env_dot_something_is_read(repo, name):
@@ -938,6 +940,14 @@ def test_a_short_value_in_a_file_named_prod_env_local_is_read(repo):
         "main.environment.md",
         "settings.environment",
         "node_modules/pkg/prod.env-backup",
+        "app.env-local-example",
+        "app.env (example)",
+        "app.env_prod_sample",
+        "config.env_test.go",
+        "set.env-vars.rs",
+        "load.env_helper.rb",
+        "docs/setup.env-vars.svg",
+        "docs/setup.env-guide.html",
         "node_modules/pkg/prod.env.local",
     ],
 )

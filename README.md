@@ -264,11 +264,12 @@ them, such as `prod.env.local` or `prod.env-backup`: any name where `.env` is fo
 something other than a letter. It skips templates named like `example.env`, `app.sample.env` or
 `secrets.env.example`, and, below the top folder, `.env.example`, `.env.sample`, `.env.template`
 and `.env.dist`. Among copies it also skips other templates, such as `app.env.j2`,
-encrypted files, such as `prod.env.sops`, and names that end like JavaScript, TypeScript, Python
-or documentation, such as `next.env.d.ts`. From each file it takes `KEY=value` lines, so a value
-written as `KEY: value` is not read. An env file that you commit on purpose counts too, so a
-plain value in it, such as `production`, blocks that word. A value of four characters or more
-counts wherever it appears, so a plain one such as a port number can raise a false alarm. A
+encrypted files, such as `prod.env.sops`, and names that end like source code, documentation or
+a web page or drawing, such as `next.env.d.ts` or `setup.env-vars.svg`. From each file it takes
+`KEY=value` lines, so a value written as `KEY: value` is not read. An env file that you commit on
+purpose counts too, so a plain value in it, such as `production`, blocks that word. A value of
+four characters or more counts wherever it appears, so a plain one such as a port number can raise
+a false alarm. A
 `.env` value of two or three characters counts only next to its name on one line, as in
 `PIN=482`, `PIN: "482"` or `getenv("PIN", "482")`. Written another way, such as on its own or as
 `ENV PIN 482`, it is not caught. Neither are `on`, `off`, `no`, `yes`, a short value in a
