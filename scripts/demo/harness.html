@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Temporal Executive Agent demo</title>
+<style>
+  :root {
+    --ground: #101826; --pane: #172236; --edge: #2a3a57; --ink: #e8eef8;
+    --muted: #93a4c0; --line: #6ca8ff; --ok: #7fd1a1; --warn: #f2c14e; --bad: #ff8b8b;
+    --mono: "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 1280px; height: 720px; overflow: hidden; background: var(--ground); color: var(--ink);
+    font-family: "Avenir Next", "Segoe UI", system-ui, sans-serif;
+    display: grid; grid-template-rows: 96px 1fr 84px;
+  }
+  header { padding: 20px 32px 0; display: flex; align-items: baseline; gap: 18px; }
+  #step { color: var(--line); font-size: 30px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  h1 { font-size: 30px; font-weight: 600; letter-spacing: -0.01em; }
+  #subtitle { color: var(--muted); font-size: 17px; margin-top: 4px; }
+  main { display: flex; gap: 18px; padding: 0 32px; min-height: 0; }
+  section {
+    background: var(--pane); border: 1px solid var(--edge); border-radius: 8px;
+    padding: 14px 18px; min-width: 0; overflow: hidden; display: flex; flex-direction: column;
+  }
+  section h2 { font: 14px var(--mono); color: var(--muted); margin-bottom: 10px; }
+  .body { flex: 1; min-height: 0; overflow: hidden; font: 17px/1.45 var(--mono); }
+  .columns { font-size: 15px; }
+  .line { white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.45em; }
+  .prompt { color: var(--ok); }
+  .command { color: var(--ink); font-weight: 600; }
+  .out { color: var(--muted); }
+  .warning, .mark { color: var(--warn); }
+  .error { color: var(--bad); }
+  .exit { display: inline-block; margin: 4px 0 14px; padding: 1px 9px; border-radius: 4px; font-size: 13px; }
+  .exit0 { background: #1d3b30; color: var(--ok); }
+  .exit1 { background: #43252c; color: var(--bad); }
+  .hidden { visibility: hidden; }
+  footer { padding: 18px 56px 0; }
+  #rail { display: flex; position: relative; justify-content: space-between; }
+  #rail::before { content: ""; position: absolute; left: 8px; right: 8px; top: 8px; height: 3px; background: var(--edge); }
+  .stop { position: relative; display: flex; flex-direction: column; align-items: center; width: 150px; }
+  .stop:first-child { align-items: flex-start; }
+  .stop:last-child { align-items: flex-end; }
+  .stop i { width: 19px; height: 19px; border-radius: 50%; background: var(--ground); border: 3px solid var(--edge); }
+  .stop span { margin-top: 8px; font-size: 15px; color: var(--muted); white-space: nowrap; }
+  .stop.on i { border-color: var(--line); background: var(--line); }
+  .stop.on span { color: var(--ink); font-weight: 600; }
+</style>
+<header><span id="step"></span><div><h1 id="title"></h1><p id="subtitle"></p></div></header>
+<main id="main"></main>
+<footer><div id="rail"></div></footer>
+<script>
+  const SCENES = __SCENES__;
+  const STOPS = ["tasks.json", "Load and validate", "Order", "Write", "state.json + plan.md"];
+  const wait = ms => new Promise(done => setTimeout(done, ms));
+  const make = (tag, cls, text) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  const tone = text =>
+    text.startsWith("tea: error:") ? "line error" :
+    text.startsWith("tea: warning:") ? "line warning" :
+    text.startsWith("- ") || text === "## Warnings" ? "line mark" : "line out";
+
+  function pane(title, grow) {
+    const box = make("section");
+    box.style.flex = grow;
+    box.append(make("h2", "", title));
+    const body = make("div", "body");
+    box.append(body);
+    document.getElementById("main").append(box);
+    return body;
+  }
+
+  async function show(index, animate) {
+    const scene = SCENES[index];
+    document.getElementById("step").textContent = `${index + 1}/${SCENES.length}`;
+    document.getElementById("title").textContent = scene.title;
+    document.getElementById("subtitle").textContent = scene.subtitle;
+    document.getElementById("main").replaceChildren();
+    document.getElementById("rail").replaceChildren(...STOPS.map((name, i) => {
+      const stop = make("div", scene.stops.includes(i) ? "stop on" : "stop");
+      stop.append(make("i"), make("span", "", name));
+      return stop;
+    }));
+
+    const terminal = scene.steps.length ? pane("terminal", scene.split[0]) : null;
+    const file = pane(scene.file.name, scene.split[1]);
+    if (scene.file.columns) {
+      file.style.columns = scene.file.columns;
+      file.classList.add("columns");
+    }
+    for (const text of scene.file.text.split("\n")) {
+      file.append(make("div", tone(text).replace(" out", ""), text));
+    }
+    if (animate && terminal) file.parentElement.classList.add("hidden");
+
+    for (const step of scene.steps) {
+      const row = make("div", "line");
+      const command = make("span", "command");
+      row.append(make("span", "prompt", `demo@platform:${step.where || "/workspace"}$ `), command);
+      terminal.append(row);
+      if (animate) {
+        for (let i = 1; i <= step.command.length; i += 2) {
+          command.textContent = step.command.slice(0, i);
+          await wait(16);
+        }
+      }
+      command.textContent = step.command;
+      if (animate) await wait(350);
+      for (const text of step.output) terminal.append(make("div", tone(text), text));
+      terminal.append(make("span", `exit exit${step.exit}`, `exit code ${step.exit}`), make("br"));
+      if (animate) await wait(500);
+    }
+    file.parentElement.classList.remove("hidden");
+  }
+
+  const overflowing = () => [...document.querySelectorAll(".body")]
+    .filter(b => b.scrollHeight > b.clientHeight + 1 || b.scrollWidth > b.clientWidth + 1)
+    .map(b => b.previousSibling.textContent);
+</script>
+</html>

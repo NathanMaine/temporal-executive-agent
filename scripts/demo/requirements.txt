@@ -1,0 +1,4 @@
+# Dev-only tools for the demo capture. The planner itself has no dependencies.
+playwright==1.57.0
+Pillow==12.1.1
+pytest>=7.4
