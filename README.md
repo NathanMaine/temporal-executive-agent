@@ -273,8 +273,10 @@ python3 scripts/demo/leak_scan.py --install-hook
 
 The hook asks the remote what it already holds, then reads only what the push would add: the
 commits, their messages, changed file names, tag messages and branch or tag names. A finding
-stops the push. It does not rely on remote-tracking refs, which can be stale. A push to an
-empty remote reads the whole history, where the name in `LICENSE` counts as a finding.
+stops the push. It does not rely on remote-tracking refs, which can be stale. When it cannot
+tell what the remote holds (an empty remote, unfetched commits there, or URL rewrite rules) it
+reads more history, where the name in `LICENSE` counts as a finding. Run `git fetch` first.
+Author and committer lines are not checked.
 Commit and tag messages may name the author, so names and email addresses are not flagged
 there. A tag on a file or tree stops the push because the gate cannot read it. The hook also
 stops the push if the gate cannot run, for example on an old checkout that lacks it.

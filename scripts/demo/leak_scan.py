@@ -61,6 +61,12 @@ _MOVING = {".gif", ".mp4", ".webm"}
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # Expected in commit and tag messages, where every co-author line carries a name and address.
 _IDENTITY = {"os username", "git user.name", "git user.email"}
+# Object ids and the author's identity, which every commit and tag carries.
+_HEADER = re.compile(
+    r"^ ?(?:(?:tree|parent|object) [0-9a-f]{40,64}|(?:author|committer|tagger) [^\n]*"
+    r" <[^<>\n]*> \d+ [+-]\d{4})$",
+    re.M,
+)
 _HOOK = """#!/bin/sh
 # Leak gate. Installed by: python3 scripts/demo/leak_scan.py --install-hook
 exec python3 "$(git rev-parse --show-toplevel)/scripts/demo/leak_scan.py" --pre-push "$@"
@@ -433,24 +439,44 @@ def _scan_published(where: str, text: str, blocklist: dict[str, str]) -> set[str
     return {f"{where}: {hit}" for hit in hits}
 
 
-def _remote_has(remote: str) -> list[str]:
-    """What the remote holds now. Remote-tracking refs can be stale or for another URL."""
-    listed = _git("ls-remote", "--", remote).decode("utf-8", "replace")
-    return [line.split("\t")[0] for line in listed.splitlines()]
+def _without_headers(data: bytes) -> str:
+    """A raw commit or tag, less the id and identity lines above its message."""
+    head, blank, message = data.decode("utf-8", "replace").partition("\n\n")
+    return _HEADER.sub("", head) + blank + message
+
+
+def _remote_has(name: str, url: str) -> list[str]:
+    """What the pushed-to repository holds, or nothing if we cannot be sure to ask that one.
+
+    `url` has been through git's URL rewriting once, so asking by URL could rewrite it again.
+    The name is tried first because it carries the remote's own connection settings.
+    """
+    try:
+        for target in (name, url):
+            found = _git("ls-remote", "--get-url", "--", target)
+            if found.decode("utf-8", "replace").strip() == url:
+                listed = _git("ls-remote", "--", target).decode("utf-8", "replace")
+                return [line.split("\t")[0] for line in listed.splitlines()]
+    except RuntimeError:
+        pass  # leaving nothing out only means that more is scanned
+    return []
 
 
 def gate_push(
-    remote: str, lines: list[str], blocklist: dict[str, str]
+    name: str, url: str, lines: list[str], blocklist: dict[str, str]
 ) -> tuple[list[str], dict[str, int]]:
-    """Scan what one push sends to `remote`. `lines` is what git writes to a pre-push hook."""
+    """Scan what one push sends. The arguments are what git gives a pre-push hook."""
     findings: set[str] = set()
     pictures: dict[bytes, str] = {}
     counts = {"commits": 0, "ocr images": 0}
     tips: list[str] = []
+    held: list[str] = []  # what the remote reports having
     try:
         for line in lines:
             # From the right: the local side is what was typed, and may hold spaces.
-            _, tip, ref, _ = line.rsplit(" ", 3)
+            _, tip, ref, theirs = line.rsplit(" ", 3)
+            if theirs.strip("0"):
+                held.append(theirs)  # reported by the connection doing the push
             if not tip.strip("0"):
                 continue  # deleting a ref sends nothing
             # A branch name can have a `home` segment without being anyone's home folder.
@@ -460,9 +486,10 @@ def gate_push(
             kind = _git("cat-file", "-t", tip).strip()
             while kind == b"tag":
                 # The whole object: its stored name need not match the ref.
-                body = _git("cat-file", "tag", tip).decode("utf-8", "replace")
+                raw = _git("cat-file", "tag", tip)
+                body = _without_headers(raw)
                 findings |= _scan_published(f"tag message {tip[:7]}", body, blocklist)
-                tip = body.split()[1]  # "object <sha>"
+                tip = raw.split()[1].decode("ascii")  # "object <sha>"
                 kind = _git("cat-file", "-t", tip).strip()
             if kind == b"commit":
                 tips.append(tip)
@@ -473,7 +500,7 @@ def gate_push(
         commits: dict[str, list[str]] = {}  # sha: parents
         if tips:
             # Objects the remote reports but this clone lacks are ignored: more is scanned.
-            revs = tips + [f"^{sha}" for sha in _remote_has(remote)]
+            revs = tips + [f"^{sha}" for sha in held + _remote_has(name, url)]
             rows = _git(
                 "rev-list",
                 "--parents",
@@ -487,7 +514,7 @@ def gate_push(
         for sha in commits:
             # The raw object. A formatted message can be re-encoded out of recognition,
             # and leaves out headers such as a merged tag's message.
-            body = _git("cat-file", "commit", sha).decode("utf-8", "replace")
+            body = _without_headers(_git("cat-file", "commit", sha))
             findings |= _scan_published(f"commit message {sha[:7]}", body, blocklist)
         changes = [
             (f"pushed commit {sha[:7]}", _commit_diff(sha, parents))
@@ -677,7 +704,14 @@ def main() -> int:
     if args.pre_push:
         # Only "\n" ends a line: a revision typed with other separators stays whole.
         lines = [line for line in sys.stdin.read().split("\n") if line]
-        findings, counts = gate_push(args.pre_push[1], lines, build_blocklist())
+        name, url = args.pre_push
+        try:
+            findings, counts = gate_push(name, url, lines, build_blocklist())
+        except RuntimeError as exc:  # git failed while identifiers were being collected
+            findings, counts = (
+                [f"nothing scanned: {exc}"],
+                {"commits": 0, "ocr images": 0},
+            )
         for finding in findings:
             print(f"LEAK {finding}")
         print(
@@ -685,7 +719,11 @@ def main() -> int:
             f"{counts['ocr images']} OCR frames: {len(findings)} findings"
         )
         if findings:
-            print("leak gate: push blocked", file=sys.stderr)
+            print(
+                "leak gate: push blocked. If a finding is in history the remote already "
+                "has, run `git fetch` and push again.",
+                file=sys.stderr,
+            )
         return 1 if findings else 0
     findings, counts = gate(build_blocklist())
     for finding in findings:

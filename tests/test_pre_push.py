@@ -79,6 +79,10 @@ def _change(repo, content, message="work", name="src/app.py"):
     _commit(repo, message)
 
 
+def _url(repo):
+    return _out(repo, "remote", "get-url", "--push", "origin")
+
+
 def _bare(path):
     subprocess.run(["git", "init", "-q", "--bare", str(path)], check=True, timeout=60)
     return path
@@ -252,7 +256,7 @@ def test_a_picture_in_a_pushed_commit_is_read(work, ocr, monkeypatch):  # noqa: 
     _commit(work, "remove")
     line = f"refs/heads/main {_out(work, 'rev-parse', 'HEAD')} refs/heads/main {ZEROS}"
 
-    findings, counts = leak_scan.gate_push("origin", [line], {})
+    findings, counts = leak_scan.gate_push("origin", _url(work), [line], {})
 
     assert any("(OCR)" in finding for finding in findings), findings
     assert counts == {"commits": 2, "ocr images": 1}
@@ -262,7 +266,7 @@ def test_a_picture_in_a_pushed_commit_is_read(work, ocr, monkeypatch):  # noqa: 
 def test_input_the_hook_cannot_understand_is_a_finding(work, monkeypatch, line):
     monkeypatch.setattr(leak_scan, "REPO", work)
 
-    findings, _ = leak_scan.gate_push("origin", [line], {})
+    findings, _ = leak_scan.gate_push("origin", _url(work), [line], {})
 
     assert findings and "nothing scanned" in findings[0]
 
@@ -398,10 +402,84 @@ def test_env_values_from_the_main_worktree_apply_in_a_linked_one(work, tmp_path)
     assert ".env value" in _blocked(linked, "origin", "feature")
 
 
-def test_a_remote_that_cannot_be_listed_is_a_finding(work, tmp_path, monkeypatch):
+def test_a_remote_that_cannot_be_listed_means_more_is_scanned(
+    work, tmp_path, monkeypatch
+):
     monkeypatch.setattr(leak_scan, "REPO", work)
+    _change(work, "x = 2\n")
     line = f"refs/heads/main {_out(work, 'rev-parse', 'HEAD')} refs/heads/main {ZEROS}"
+    missing = str(tmp_path / "missing.git")
 
-    findings, _ = leak_scan.gate_push(str(tmp_path / "missing.git"), [line], {})
+    findings, counts = leak_scan.gate_push(missing, missing, [line], {})
 
-    assert findings == ["nothing scanned: git ls-remote failed"]
+    assert findings == [] and counts["commits"] == 2
+
+
+def test_a_rewritten_fetch_url_is_not_taken_for_the_push_target(work, tmp_path):
+    public, mirror = str(tmp_path / "remote.git"), str(_bare(tmp_path / "mirror.git"))
+    _change(work, HOME_PATH)
+    _passes(work, "--no-verify", mirror, "main")  # only the mirror has it
+    _git(work, "config", f"url.{mirror}.insteadOf", public)
+    _git(work, "config", f"url.{public}.pushInsteadOf", public)
+
+    assert "home path" in _blocked(work, "origin", "main")
+    assert "home path" in _blocked(work, public, "main")
+
+
+def test_a_blocked_push_suggests_fetching(work):
+    _change(work, HOME_PATH)
+
+    _, output = _push(work, "origin", "main")
+
+    assert "git fetch" in output, output
+
+
+def test_the_remote_is_asked_with_its_own_settings(work, tmp_path):
+    used = tmp_path / "used"
+    wrapper = tmp_path / "upload-pack"
+    wrapper.write_text(f'#!/bin/sh\ntouch "{used}"\nexec git-upload-pack "$@"\n')
+    wrapper.chmod(0o755)
+    _git(work, "config", "remote.origin.uploadpack", str(wrapper))
+    _change(work, "x = 2\n")
+
+    _passes(work, "origin", "main:topic")
+
+    assert used.exists()
+
+
+def test_commit_headers_are_not_mistaken_for_a_leak(work):
+    _change(work, "x = 2\n")
+    _write(
+        work, ".env", "ADMIN_EMAIL=demo@example.com\n"
+    )  # after the commit: not pushed
+
+    _passes(work, "origin", "main")
+
+
+def test_a_message_line_that_looks_like_a_header_is_still_scanned(work):
+    message = f"notes\n\nauthor {HOME_PATH} <a@example.com> 1700000000 +0000"
+    _git(work, "commit", "-q", "--allow-empty", "-m", message)
+
+    assert "home path" in _blocked(work, "origin", "main")
+
+
+def test_git_failing_before_the_scan_is_reported_as_a_finding(work, tmp_path):
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(work / "scripts/demo/leak_scan.py"),
+            "--pre-push",
+            "a",
+            "b",
+        ],
+        input="",
+        env=dict(
+            os.environ, GIT_DIR=str(tmp_path / "gone"), PYTHONDONTWRITEBYTECODE="1"
+        ),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert result.returncode == 1
+    assert "LEAK nothing scanned" in result.stdout, result.stderr
