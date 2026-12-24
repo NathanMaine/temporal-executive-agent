@@ -207,10 +207,10 @@ def publish_files() -> list[Path]:
     return sorted(p for p in files if "__pycache__" not in p.parts)
 
 
-def _changes() -> Iterator[tuple[str, list[str], str | None]]:
-    """(label, diff arguments, blob revision) for unstaged, staged and unpushed changes."""
-    yield "uncommitted change", ["diff", "HEAD"], None
-    yield "staged change", ["diff", "--cached"], ""
+def _changes() -> Iterator[tuple[str, list[str]]]:
+    """(label, diff arguments) for unstaged, staged and unpushed changes."""
+    yield "uncommitted change", ["diff", "HEAD"]
+    yield "staged change", ["diff", "--cached"]
     commits = ["HEAD"]
     for upstream in ("@{upstream}", "origin/HEAD", "origin/main"):
         if _git("rev-parse", "--verify", "-q", upstream, ok=(0, 1, 128)):
@@ -225,20 +225,21 @@ def _changes() -> Iterator[tuple[str, list[str], str | None]]:
             how = ["--remerge-diff", sha]
         elif len(parents) > 2:
             how = [parents[0], sha]  # no remerge for an octopus: report more, not less
-        yield (
-            f"unpushed commit {sha[:7]}",
-            ["diff-tree", "-r", "--no-commit-id", *how],
-            sha,
-        )
+        yield f"unpushed commit {sha[:7]}", ["diff-tree", "-r", "--no-commit-id", *how]
 
 
-def _retyped(args: list[str], plain: list[str]) -> dict[str, str]:
-    """The new mode of every path whose type changed."""
-    raw = _git(*args, "--raw", "-z", "--diff-filter=T", *plain).decode(
+def _changed(args: list[str], plain: list[str]) -> Iterator[tuple[str, str, str]]:
+    """(path, new mode, new blob id) of every added, modified or retyped file.
+
+    The blob id is all zeros when the file on disk differs from what git has stored.
+    """
+    raw = _git(*args, "--raw", "-z", "--no-abbrev", "--diff-filter=AMT", *plain).decode(
         "utf-8", "replace"
     )
     fields = raw.split("\0")
-    return {name: meta.split()[1] for meta, name in zip(fields[::2], fields[1::2])}
+    for meta, name in zip(fields[::2], fields[1::2]):
+        _, mode, _, blob, _ = meta.split()
+        yield name, mode, blob
 
 
 def scan_changes(blocklist: dict[str, str], pictures: dict[bytes, str]) -> set[str]:
@@ -246,7 +247,7 @@ def scan_changes(blocklist: dict[str, str], pictures: dict[bytes, str]) -> set[s
     findings: set[str] = set()
     # Color codes would hide the leading "+" of every added line.
     plain = ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"]
-    for label, args, revision in _changes():
+    for label, args in _changes():
         patch = _git(*args, "-p", "--unified=0", *plain)
         # Only added lines: removed and context lines are already in the repository.
         added = b"\n".join(
@@ -259,22 +260,29 @@ def scan_changes(blocklist: dict[str, str], pictures: dict[bytes, str]) -> set[s
         stats = _git(*args, "--numstat", "-z", "--diff-filter=AMT", *plain).decode(
             "utf-8", "replace"
         )
-        retyped = _retyped(args, plain)
-        for entry in stats.split("\0"):
-            if not entry.startswith("-\t-\t"):
-                continue  # text, already covered by the added lines
-            name = entry[4:]
-            mode = retyped.get(name)
-            link = mode == "120000"
-            # A submodule's content is not pushed. A link on disk is text in the added lines.
-            if mode == "160000" or (link and revision is None):
-                continue
-            if revision is None:
-                data = (REPO / name).read_bytes()
+        shown_as_binary = {
+            entry[4:] for entry in stats.split("\0") if entry.startswith("-\t-\t")
+        }
+        for name, mode, blob in _changed(args, plain):
+            if mode == "160000":
+                continue  # a submodule's content is not pushed
+            path = REPO / name
+            if blob.strip("0"):
+                data = _git("cat-file", "blob", blob)
+            elif path.is_symlink():
+                data = os.fsencode(os.readlink(path))
             else:
-                data = _git("show", f"{revision}:{name}")
-            if link and b"\0" not in data:
-                continue  # a plain target, already in the added lines
+                data = path.read_bytes()
+            if mode == "120000" and b"\0" not in data:
+                # A link's content is its target. Search it here: git can leave it out of
+                # the diff, and the path's suffix says nothing about it.
+                findings |= {
+                    f"{label} {name}: {hit}" for hit in scan_bytes(data, blocklist, "")
+                }
+                continue
+            # Look at the bytes too: a `diff` attribute can make git show a binary as text.
+            if b"\0" not in data and name not in shown_as_binary:
+                continue  # text, already covered by the added lines
             findings |= {
                 f"{label} {name}: {hit}"
                 for hit in scan_bytes(data, blocklist, Path(name).suffix)

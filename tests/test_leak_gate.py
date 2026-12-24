@@ -354,6 +354,154 @@ def test_a_replace_ref_does_not_hide_what_a_push_would_send(repo):
     ), findings
 
 
+# A `diff` attribute can make git show a binary as text, or text as a binary.
+
+
+def _published_attributes(repo, line):
+    _write(repo, ".gitattributes", line + "\n")
+    _commit(repo, "attributes")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+
+BINARY_LEAK = b"\0" + zlib.compress(HOME_PATH.encode())
+
+
+def test_a_binary_forced_to_text_in_an_unpushed_commit_is_searched(repo):
+    _published_attributes(repo, "*.bin diff")
+    _write(repo, "assets/data.bin", BINARY_LEAK)
+    _commit(repo, "add")
+    (repo / "assets" / "data.bin").unlink()
+    _commit(repo, "remove it")
+
+    findings, _ = leak_scan.gate({})
+
+    assert any(
+        f.startswith("unpushed commit ") and "assets/data.bin: " in f for f in findings
+    ), findings
+
+
+def test_a_staged_picture_forced_to_text_is_read(repo, ocr):
+    _published_attributes(repo, "*.png diff")
+    _write(repo, "assets/shot.png", LEAKING)
+    _git(repo, "add", "-A")
+    _write(repo, "assets/shot.png", CLEAN)
+
+    findings, _ = leak_scan.gate({})
+
+    assert "staged change assets/shot.png (OCR): home path" in findings, findings
+
+
+def test_a_committed_picture_forced_to_text_is_read(repo, ocr):
+    _published_attributes(repo, "*.png diff")
+    _write(repo, "assets/shot.png", LEAKING)
+    _commit(repo, "add")
+    (repo / "assets" / "shot.png").unlink()
+    _commit(repo, "remove it")
+
+    findings, _ = leak_scan.gate({})
+
+    assert any(f.endswith("assets/shot.png (OCR): home path") for f in findings), (
+        findings
+    )
+
+
+def test_text_marked_as_binary_is_still_searched(repo):
+    _published_attributes(repo, "*.py -diff")
+    _write(repo, "src/app.py", HOME_PATH)
+    _git(repo, "add", "-A")
+    _write(repo, "src/app.py", "x = 1\n")
+
+    findings, _ = leak_scan.gate({})
+
+    assert "staged change src/app.py: home path" in findings, findings
+
+
+def test_a_link_target_is_found_when_attributes_mark_its_path_binary(repo):
+    _published_attributes(repo, "*.lnk -diff")
+    (repo / "a.lnk").symlink_to(HOME_PATH)
+    _git(repo, "add", "-A")
+    (repo / "a.lnk").unlink()
+
+    findings, _ = leak_scan.gate({})
+
+    assert "staged change: home path" in findings, findings
+
+
+def test_a_new_submodule_is_not_read_as_a_file(repo):
+    (repo / "vendor").mkdir()
+    _git(repo, "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},vendor")
+
+    staged = leak_scan.gate({})[0]
+    _git(repo, "commit", "-qm", "submodule")
+    committed = leak_scan.gate({})[0]
+
+    assert staged == []
+    assert committed == []
+
+
+# The staged version is what a commit takes, whatever the path looks like on disk.
+
+
+def test_a_staged_binary_whose_name_looks_like_a_stage_number_is_read(repo):
+    _write(repo, "x.bin", b"\0clean")
+    _commit(repo, "clean one")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _write(repo, "0:x.bin", b"\0 " + HOME_PATH.encode())
+    _git(repo, "add", "-A")
+    (repo / "0:x.bin").unlink()
+
+    findings, _ = leak_scan.gate({})
+
+    assert "staged change 0:x.bin: home path" in findings, findings
+
+
+def test_a_staged_binary_hidden_by_assume_unchanged_is_read_without_crashing(repo):
+    _write(repo, "data.bin", BINARY_LEAK)
+    _git(repo, "add", "-A")
+    _git(repo, "update-index", "--assume-unchanged", "data.bin")
+    (repo / "data.bin").unlink()
+
+    findings, _ = leak_scan.gate({})
+
+    assert any("staged change data.bin: " in f for f in findings), findings
+
+
+# Past core.bigFileThreshold git leaves a link's target out of the diff.
+
+
+def test_a_link_target_git_leaves_out_of_the_diff_is_still_searched(repo):
+    _git(repo, "config", "core.bigFileThreshold", "10")
+    link = repo / "a.lnk"
+    link.symlink_to(HOME_PATH)
+    _git(repo, "add", "-A")
+    link.unlink()
+    staged = leak_scan.gate({})[0]
+
+    link.symlink_to(HOME_PATH)
+    _commit(repo, "link")
+    link.unlink()
+    _commit(repo, "remove it")
+    committed = leak_scan.gate({})[0]
+
+    assert "staged change a.lnk: home path" in staged, staged
+    assert any(
+        f.startswith("unpushed commit ") and f.endswith("a.lnk: home path")
+        for f in committed
+    ), committed
+
+
+def test_an_unstaged_link_target_git_leaves_out_is_searched(repo):
+    _git(repo, "config", "core.bigFileThreshold", "10")
+    (repo / "src" / "app.py").unlink()
+    (repo / "src" / "app.py").symlink_to(HOME_PATH)
+
+    findings, _ = leak_scan.gate({})
+
+    assert any(
+        f.startswith("uncommitted change") and f.endswith("home path") for f in findings
+    ), findings
+
+
 # A git hook exports GIT_DIR, which overrides `git -C <temporary repository>`.
 
 
