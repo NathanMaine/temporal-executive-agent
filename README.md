@@ -25,6 +25,9 @@ Reliability and validation fixes from the recent hardening passes:
   previous files in place. The two replacements happen one at a time.
 - `make test` and `make run` work from a fresh clone.
 
+The leak gate can now run as a git `pre-push` hook, which checks what each push sends. The
+unused Spec Kit templates and scripts were removed.
+
 Fixes to the demo's leak gate (`scripts/demo/leak_scan.py`) in the latest pass:
 
 - Text typed into an unpushed merge or conflict resolution is now scanned.
@@ -261,6 +264,20 @@ Pattern matching cannot catch every kind of secret.
 python scripts/demo/leak_scan.py --self-test
 python scripts/demo/leak_scan.py
 ```
+
+To run the gate on every push, install it once in your clone:
+
+```bash
+python3 scripts/demo/leak_scan.py --install-hook
+```
+
+The hook reads only what the push would send: the commits the remote does not have, their
+messages, changed file names, tag messages and branch or tag names. A finding stops the push.
+Commit and tag messages may name the author, so names and email addresses are not flagged
+there. A tag on a file or tree stops the push because the gate cannot read it. The hook also
+stops the push if the gate cannot run, for example on an old checkout that lacks it.
+`git push --no-verify` skips the hook. It is not installed by cloning, it does not replace an
+existing hook, and LFS content is not read.
 
 ## Limits and not implemented
 

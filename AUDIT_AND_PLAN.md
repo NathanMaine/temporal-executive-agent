@@ -8,6 +8,8 @@ Earlier passes, with their full records:
 - Second (PR #3, `git show 816e556:AUDIT_AND_PLAN.md`): F8, F17, F9, unknown fields dropped, input overwritten, forged plan lines.
 - Third (PR #4, `git show 01da092:AUDIT_AND_PLAN.md`): F27, F28, F19, ids missing from `plan.md`, warnings naming the wrong task, repeated keys.
 
+F49, F50 and the hook changes to F34, F36 and F42 came from a later audit and are marked below.
+
 Finding IDs continue from them. This pass covers `scripts/demo/`, merged after the third pass. No new finding in `src/tea/`.
 
 ## 1. Platform Intent and Definition of Good and Successful Completion
@@ -66,9 +68,11 @@ Line numbers refer to commit `01da092`. Each P0-P2 row was reproduced in a throw
 | F33 | P1 | COMPLETED | Data damage | `scripts/demo/leak_scan.py:409-412` | With `GIT_DIR` set, as in a hook in a linked worktree, `--self-test` acted on the real repository: added a commit, set `user.name` to `Demo Person`, moved `origin/main`. | Drop git's repository variables for the self-test. | `pytest tests/test_leak_gate.py -k git_dir` |
 | F6 | P1 | OPEN DECISION | Intent gap | `src/tea/planner.py` (`write_plan`) | Replanning, deltas and history do not exist. README says so. | OD-1 | n/a |
 | F7 | P1 | OPEN DECISION | Scheduling policy | `src/tea/planner.py` (`_due_date_key`, `sequence_tasks`) | Undated tasks go first; blockers do not inherit urgency. README documents this. | OD-2 | n/a |
-| F34 | P2 | DEFERRED | Silent failure | `scripts/demo/leak_scan.py:208` | If the branch tracks a local branch, commits already on that branch are treated as pushed. | List commits not on any remote-tracking ref. | Unit test |
+| F49 | P2 | COMPLETED | Silent failure | `scripts/demo/leak_scan.py` (`_changes`) | Nothing ran the gate on a push, and it read only the current branch, so another branch, a tag or a ref name was never checked. | A `pre-push` hook that scans what the push sends. | `pytest tests/test_pre_push.py` |
+| F50 | P2 | COMPLETED | Command execution | `.specify/scripts/bash/` | Three unused scripts ran text from the branch name as shell. | Remove the unused Spec Kit scaffolding. | Files removed |
+| F34 | P2 | DEFERRED (hook: COMPLETED) | Silent failure | `scripts/demo/leak_scan.py:208` | If the branch tracks a local branch, commits already on that branch are treated as pushed. | List commits not on any remote-tracking ref. | Unit test |
 | F35 | P2 | DEFERRED | Silent failure | `scripts/demo/leak_scan.py:131` | Identifiers shorter than 4 characters (a short user or host name) are dropped from the blocklist. | Match short values on word boundaries. | Unit test |
-| F36 | P2 | DEFERRED | Coverage | `scripts/demo/leak_scan.py:220-262` | Unpushed commit messages are not scanned. | Scan them for secrets, private IPs and home paths only; names and co-author addresses are expected there. | Unit test |
+| F36 | P2 | DEFERRED (hook: COMPLETED) | Coverage | `scripts/demo/leak_scan.py:220-262` | Unpushed commit messages are not scanned. | Scan them for secrets, private IPs and home paths only; names and co-author addresses are expected there. | Unit test |
 | F38 | P2 | COMPLETED | Silent failure | `scripts/demo/leak_scan.py` (`_changes`, `scan_changes`) | A file that changes type, such as a symlink replaced by a picture and later removed, is skipped. Gate reports clean. | `--diff-filter=AMT`; links and submodules skip the binary pass. | `pytest tests/test_leak_gate.py -k "symlink or submodule"` |
 | F39 | P2 | DEFERRED | Silent failure | `scripts/demo/leak_scan.py` (`_changes`) | `--remerge-diff` reruns a custom merge driver, so text the driver generates shows no difference. The scan also runs the driver. | Disable configured drivers for the scan. | Unit test |
 | F40 | P2 | COMPLETED | Silent failure | `scripts/demo/leak_scan.py` (git calls) | With a `git replace` ref, the gate reads the replacement and a push sends the original. | `--no-replace-objects` on every git call. | `pytest tests/test_leak_gate.py -k replace_ref` |
@@ -77,14 +81,14 @@ Line numbers refer to commit `01da092`. Each P0-P2 row was reproduced in a throw
 | F10 | P2 | DEFERRED | Performance | `src/tea/planner.py` (`sequence_tasks`) | O(n^2). 5,000 independent tasks take 2.8s, 20,000 take 47s (measured in the third pass). | Kahn's algorithm with a heap. | Timing test |
 | F11 | P2 | DEFERRED | CI blind spot | `.github/workflows/ci.yml:14-20` | Only `pytest`, only 3.11. | Add `ruff check`, `mypy src`, version matrix. | CI run |
 | F37 | P3 | DEFERRED | Output | `scripts/demo/leak_scan.py:336` | A leak in a file name is echoed in the finding's location. | Mask it. | Unit test |
-| F42 | P3 | DEFERRED | Coverage | `scripts/demo/leak_scan.py` (`scan_changes`) | The name of a readable binary file, added and later removed, is not scanned. | Scan changed file names. | Unit test |
+| F42 | P3 | COMPLETED | Coverage | `scripts/demo/leak_scan.py` (`scan_changes`) | The name of a readable binary file, added and later removed, is not scanned. | Scan changed file names. | Unit test |
 | F43 | P3 | DEFERRED | False positive | `scripts/demo/leak_scan.py` (`_changes`) | A merge can report content already pushed on another branch or taken from upstream. It fails closed. | Skip content that is already pushed. | Unit test |
 | F45 | P3 | COMPLETED | Silent failure | `scripts/demo/leak_scan.py` (`scan_changes`) | A staged binary named like `0:x.bin` is read as `x.bin`. It is caught once committed. | Read staged and committed files by blob id. | `pytest tests/test_leak_gate.py -k stage_number` |
 | F46 | P3 | COMPLETED | Failure semantics | `scripts/demo/leak_scan.py` (`scan_changes`) | A staged binary that is missing on disk and hidden by `assume-unchanged` ends the scan with a traceback. It fails closed. | Read the stored blob unless the file on disk differs. | `pytest tests/test_leak_gate.py -k assume_unchanged` |
 | F47 | P3 | DEFERRED | Coverage | `scripts/demo/leak_scan.py` (`scan_changes`) | Unreadable bytes with no NUL count as text, so a staged or unpushed version is not flagged as a binary the gate cannot read. | Treat bytes that are not UTF-8 as binary. This also flags Latin-1 text. | Unit test |
 | F48 | P3 | DEFERRED | False positive | `scripts/demo/leak_scan.py` (`scan_changes`) | An unstaged file in a UTF-16 `working-tree-encoding`, or a staged text file with a NUL far into it, is reported as unreadable. It fails closed. | Accept, or decode by attribute. | Unit test |
 | F12 | P3 | DEFERRED | Cosmetic | `src/tea/planner.py` (`write_plan`) | Double space before the details. | Drop it. | Unit test |
-| F13 | P3 | DEFERRED | Hygiene | `src/tea/*.py`; `tests/test_tea_cli.py:4-6` | Format drift; `sys.path` hack; unfilled `.specify` constitution. | Clean up. | Checks |
+| F13 | P3 | DEFERRED | Hygiene | `src/tea/*.py`; `tests/test_tea_cli.py:4-6` | Format drift; `sys.path` hack. | Clean up. | Checks |
 | F14 | P3 | DEFERRED | Scheduling | `src/tea/planner.py` (`sequence_tasks`) | A task with an unknown dependency waits until nothing else is ready. | Treat it as non-blocking. | Unit test |
 | F15 | P3 | DEFERRED | Input | `src/tea/loader.py` (`load_tasks`) | A UTF-8 byte order mark is rejected, with a clear error. | `utf-8-sig`. | Unit test |
 | F16 | P3 | DEFERRED | Scheduling | `src/tea/planner.py` (`_pick_when_stuck`) | Forced order in a cycle may break extra edges (minimum is NP-hard). | None without need. | n/a |
@@ -108,7 +112,7 @@ A second review of the merge scan found F38-F43 and no P1. All six were reproduc
 
 ## 5. Deferred Backlog and Open Product Questions
 
-Deferred: F10-F16, F20-F26, F29, F34-F37, F39, F41-F43, F47, F48.
+Deferred: F10-F16, F20-F26, F29, F34-F37, F39, F41, F43, F47, F48. F34 and F36 remain only in a manual run.
 
 - **OD-1: replanning and deltas (F6).** Define what a delta contains, where history lives and how completion is expressed.
 - **OD-2: ordering policy (F7).** Recommendation: a task's effective due date is the earliest among its own and those of everything it blocks; tasks with none go last.
@@ -134,7 +138,8 @@ These are local runs on macOS. CI (Linux, Python 3.11) on pull request #6 at `2b
 
 ## 7. Residual Risk
 
-- With F34-F36, F39, F41, F42 and F47 open, a clean gate result does not prove that a push is free of leaks.
+- With F35, F39, F41 and F47 open, a clean hook result does not prove that a push is free of leaks. A manual run also has F34, F36 and F49.
+- The hook is local to a clone where it was installed, and `git push --no-verify` skips it. Nothing on the server or in CI repeats the check.
 - The gate now needs `git` 2.36 or newer when there is an unpushed merge; an older one reports "nothing scanned".
 - After a merge, what a conflict resolution keeps from either side is not reported again. Those lines are covered by the side's own commit, or were already pushed.
 - GIFs and videos are sampled at one frame per second, so text shown more briefly can be missed. OCR and pattern matching can miss things.
