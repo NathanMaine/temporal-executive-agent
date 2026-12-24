@@ -142,6 +142,7 @@ These are local runs on macOS. CI (Linux, Python 3.11) on pull request #6 at `2b
 
 - With F39, F41 and F47 open, a clean hook result does not prove that a push is free of leaks. A manual run also has F34, F36 and F49.
 - A `.env` value of 2 or 3 characters is found only next to its key on one line, in the usual assignment and fallback forms. A value of 1 character, a switch such as `on` or `no`, a short value in picture or video metadata, and a short path or folder name above the repository are not looked for.
+- Every `*.env` file is taken to hold secrets, including one committed on purpose, so a plain value in it blocks pushes that contain that word. Names such as `prod.env.local` are not read.
 - A user or host name of 2 or 3 characters is matched as a whole word, so one that is also a code word (`dev`, `app`, `pi`) blocks ordinary text, and the only override is `git push --no-verify`.
 - The hook is local to a clone where it was installed, and `git push --no-verify` skips it. Nothing on the server or in CI repeats the check.
 - The gate now needs `git` 2.36 or newer when there is an unpushed merge; an older one reports "nothing scanned".

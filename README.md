@@ -261,7 +261,9 @@ frame per second of each GIF and video, with OCR. A file it cannot read counts a
 Pattern matching cannot catch every kind of secret.
 It reads `.env*` and `*.env` files in every folder except installed packages. It skips templates
 named like `example.env` or `app.sample.env`, and, below the top folder, `.env.example`,
-`.env.sample`, `.env.template` and `.env.dist`. A value of four characters or more
+`.env.sample`, `.env.template` and `.env.dist`. A `*.env` file that you commit on purpose counts
+too, so a plain value in it, such as `production`, blocks that word. Names such as
+`prod.env.local` are not read. A value of four characters or more
 counts wherever it appears, so a plain one such as a port number can raise a false alarm. A
 `.env` value of two or three characters counts only next to its name on one line, as in
 `PIN=482`, `PIN: "482"` or `getenv("PIN", "482")`. Written another way, such as on its own or as

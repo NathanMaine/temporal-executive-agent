@@ -873,3 +873,33 @@ def test_a_file_that_is_not_the_projects_env_file_is_not_read(repo, name):
     _write(repo, name, f"A={VALUE}\n")
 
     assert VALUE not in leak_scan.build_blocklist()
+
+
+@pytest.mark.parametrize("name", ["PROD.ENV", "prod.Env", ".ENV"])
+def test_an_env_file_named_in_capitals_is_read(repo, name):
+    _write(repo, name, f"A={VALUE}\n")
+
+    assert leak_scan.build_blocklist().get(VALUE) == ".env value"
+
+
+def test_binary_data_in_a_dot_env_file_adds_no_junk(repo):
+    # 3D engines call their environment textures `.env`.
+    junk = b"\x00\x89k=\x01\x02abcd\x00\n\xff\xfeq=wxyz\x00\x80\nA=\x07bell-9931\n"
+    _write(repo, "public/studio.env", junk)
+
+    assert ".env value" not in leak_scan.build_blocklist().values()
+
+
+def test_a_stray_nul_does_not_hide_the_other_lines(repo):
+    _write(repo, "prod.env", f"# \x00\nA={VALUE}\n")
+
+    assert leak_scan.build_blocklist().get(VALUE) == ".env value"
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-be"])
+def test_an_env_file_saved_as_utf_16_is_read(repo, encoding):
+    text = f"A={VALUE}\n"
+    bom = b"\xfe\xff" if encoding == "utf-16-be" else b""
+    _write(repo, "prod.env", bom + text.encode(encoding))
+
+    assert leak_scan.build_blocklist().get(VALUE) == ".env value"
