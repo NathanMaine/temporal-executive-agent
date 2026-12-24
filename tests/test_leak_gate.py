@@ -233,6 +233,127 @@ def test_an_old_picture_counts_as_a_finding_without_tesseract(repo, monkeypatch)
     assert "assets/shot.png: not read" in findings[0]
 
 
+# Git calls a file that changes type neither added nor modified.
+
+
+def _published_link(repo, name, target):
+    (repo / name).parent.mkdir(parents=True, exist_ok=True)
+    (repo / name).symlink_to(target)
+    _commit(repo, "link")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+
+def test_a_picture_that_replaced_a_symlink_in_an_unpushed_commit_is_read(repo, ocr):
+    _published_link(repo, "assets/shot.png", "../README.md")
+    (repo / "assets" / "shot.png").unlink()
+    _write(repo, "assets/shot.png", LEAKING)
+    _commit(repo, "picture instead of link")
+    (repo / "assets" / "shot.png").unlink()
+    _commit(repo, "remove it")
+
+    findings, _ = leak_scan.gate({})
+
+    assert len(findings) == 1, findings
+    assert findings[0].startswith("unpushed commit ")
+    assert findings[0].endswith("assets/shot.png (OCR): home path")
+
+
+def test_a_staged_picture_that_replaced_a_symlink_is_read(repo, ocr):
+    _published_link(repo, "assets/shot.png", "../README.md")
+    (repo / "assets" / "shot.png").unlink()
+    _write(repo, "assets/shot.png", LEAKING)
+    _git(repo, "add", "-A")
+    (repo / "assets" / "shot.png").unlink()
+    (repo / "assets" / "shot.png").symlink_to("../README.md")
+
+    findings, _ = leak_scan.gate({})
+
+    assert findings == ["staged change assets/shot.png (OCR): home path"]
+
+
+@pytest.mark.parametrize("target", ["no-such-file", HOME_PATH])
+def test_a_picture_turned_into_a_symlink_is_judged_by_its_target(repo, ocr, target):
+    _write(repo, "assets/shot.png", CLEAN)
+    _commit(repo, "picture")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    (repo / "assets" / "shot.png").unlink()
+    (repo / "assets" / "shot.png").symlink_to(target)
+    expected = ["home path"] if target == HOME_PATH else []
+
+    uncommitted = leak_scan.gate({})[0]
+    _commit(repo, "link instead of picture")
+    committed = leak_scan.gate({})[0]
+
+    for findings in (uncommitted, committed):
+        assert sorted({f.rsplit(": ", 1)[1] for f in findings}) == expected, findings
+
+
+def test_a_link_git_cannot_show_as_text_is_still_searched(repo):
+    """Only low-level git commands can store a link with bytes like these; a push sends it."""
+    _write(repo, "assets/notes", "clean\n")
+    _commit(repo, "file")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    blob = subprocess.run(
+        ["git", "-C", str(repo), "hash-object", "-w", "--stdin"],
+        input=b"\0 " + HOME_PATH.encode(),
+        check=True,
+        capture_output=True,
+        timeout=60,
+    ).stdout.decode()
+    _git(repo, "update-index", "--cacheinfo", f"120000,{blob.strip()},assets/notes")
+
+    staged = leak_scan.gate({})[0]
+    _git(repo, "commit", "-qm", "link with bytes")
+    committed = leak_scan.gate({})[0]
+
+    assert "staged change assets/notes: home path" in staged, staged
+    assert any(
+        f.startswith("unpushed commit ") and f.endswith("assets/notes: home path")
+        for f in committed
+    ), committed
+
+
+def test_a_picture_turned_into_a_submodule_is_not_read_as_a_picture(repo, ocr):
+    _write(repo, "assets/shot.png", CLEAN)
+    _commit(repo, "picture")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    (repo / "assets" / "shot.png").unlink()
+    (repo / "assets" / "shot.png").mkdir()
+    gitlink = f"160000,{'1' * 40},assets/shot.png"
+    _git(repo, "update-index", "--replace", "--cacheinfo", gitlink)
+
+    staged = leak_scan.gate({})[0]
+    _git(repo, "commit", "-qm", "submodule instead of picture")
+    committed = leak_scan.gate({})[0]
+
+    assert staged == []
+    assert committed == []
+
+
+# `git replace` changes what git shows locally, not what a push sends.
+
+
+def test_a_replace_ref_does_not_hide_what_a_push_would_send(repo):
+    _write(repo, "src/app.py", HOME_PATH)
+    _commit(repo, "leak")
+    stand_in = subprocess.run(
+        ["git", "-C", str(repo), "commit-tree", "-p", "HEAD~1", "-m", "clean"]
+        + ["HEAD~1^{tree}"],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    ).stdout.strip()
+    _git(repo, "replace", "HEAD", stand_in)
+    _git(repo, "reset", "-q", "--hard")
+
+    findings, _ = leak_scan.gate({})
+
+    assert any(
+        f.startswith("unpushed commit ") and f.endswith("home path") for f in findings
+    ), findings
+
+
 # A git hook exports GIT_DIR, which overrides `git -C <temporary repository>`.
 
 

@@ -63,7 +63,14 @@ def _git(*args: str, ok: tuple[int, ...] = (0,)) -> bytes:
     if not shutil.which("git"):
         raise RuntimeError("git is not installed")
     result = subprocess.run(
-        ["git", "--no-pager", "-c", "core.quotepath=off", *args],
+        [
+            "git",
+            "--no-pager",
+            "--no-replace-objects",  # a push sends the originals
+            "-c",
+            "core.quotepath=off",
+            *args,
+        ],
         cwd=REPO,
         capture_output=True,
         timeout=120,
@@ -225,6 +232,15 @@ def _changes() -> Iterator[tuple[str, list[str], str | None]]:
         )
 
 
+def _retyped(args: list[str], plain: list[str]) -> dict[str, str]:
+    """The new mode of every path whose type changed."""
+    raw = _git(*args, "--raw", "-z", "--diff-filter=T", *plain).decode(
+        "utf-8", "replace"
+    )
+    fields = raw.split("\0")
+    return {name: meta.split()[1] for meta, name in zip(fields[::2], fields[1::2])}
+
+
 def scan_changes(blocklist: dict[str, str], pictures: dict[bytes, str]) -> set[str]:
     """Scan added text and changed binaries. Changed pictures are collected for OCR."""
     findings: set[str] = set()
@@ -240,17 +256,25 @@ def scan_changes(blocklist: dict[str, str], pictures: dict[bytes, str]) -> set[s
             f"{label}: {hit}"
             for hit in scan_text(added.decode("utf-8", "replace"), blocklist)
         }
-        stats = _git(*args, "--numstat", "-z", "--diff-filter=AM", *plain).decode(
+        stats = _git(*args, "--numstat", "-z", "--diff-filter=AMT", *plain).decode(
             "utf-8", "replace"
         )
+        retyped = _retyped(args, plain)
         for entry in stats.split("\0"):
             if not entry.startswith("-\t-\t"):
                 continue  # text, already covered by the added lines
             name = entry[4:]
+            mode = retyped.get(name)
+            link = mode == "120000"
+            # A submodule's content is not pushed. A link on disk is text in the added lines.
+            if mode == "160000" or (link and revision is None):
+                continue
             if revision is None:
                 data = (REPO / name).read_bytes()
             else:
                 data = _git("show", f"{revision}:{name}")
+            if link and b"\0" not in data:
+                continue  # a plain target, already in the added lines
             findings |= {
                 f"{label} {name}: {hit}"
                 for hit in scan_bytes(data, blocklist, Path(name).suffix)
