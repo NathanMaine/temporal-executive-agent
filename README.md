@@ -259,11 +259,14 @@ and unpushed changes for your username, home path, hostname, git identity, `.env
 secret formats, private IP addresses and non-example email addresses. It reads images, and one
 frame per second of each GIF and video, with OCR. A file it cannot read counts as a finding.
 Pattern matching cannot catch every kind of secret.
-It reads `.env*` and `*.env` files in every folder except installed packages. It skips templates
-named like `example.env` or `app.sample.env`, and, below the top folder, `.env.example`,
-`.env.sample`, `.env.template` and `.env.dist`. A `*.env` file that you commit on purpose counts
-too, so a plain value in it, such as `production`, blocks that word. Names such as
-`prod.env.local` are not read. A value of four characters or more
+It reads `.env*`, `*.env` and `*.env.*` files, such as `prod.env.local`, in every folder except
+installed packages. It skips templates named like `example.env`, `app.sample.env` or
+`secrets.env.example`, and, below the top folder, `.env.example`, `.env.sample`, `.env.template`
+and `.env.dist`. Among `*.env.*` names it also skips other templates, such as `app.env.j2`,
+encrypted files, such as `prod.env.sops`, and names that end like JavaScript, TypeScript, Python
+or documentation, such as `next.env.d.ts`. From each file it takes `KEY=value` lines, so a value
+written as `KEY: value` is not read. An env file that you commit on purpose counts too, so a
+plain value in it, such as `production`, blocks that word. A value of four characters or more
 counts wherever it appears, so a plain one such as a port number can raise a false alarm. A
 `.env` value of two or three characters counts only next to its name on one line, as in
 `PIN=482`, `PIN: "482"` or `getenv("PIN", "482")`. Written another way, such as on its own or as
