@@ -65,8 +65,14 @@ _UNPRINTABLE = re.compile("[\x00-\x08\x0e-\x1f\x7f\ufffd]")
 _INSTALLED = {".git", "node_modules", "site-packages", ".venv", "venv", ".tox", ".nox"}
 # `.env` files that hold placeholders by convention.
 _TEMPLATES = {".example", ".sample", ".template", ".dist"}
-# What follows `.env.` in the name of source or documentation, as in `next.env.d.ts`.
-_CODE = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".py", ".md"}
+# Any of these after `.env.` marks a template, as in `app.env.j2` or `app.env.example.bak`.
+_FILLED_LATER = {name.removeprefix(".") for name in _TEMPLATES} | set(
+    "j2 jinja jinja2 tmpl tpl tftpl erb ctmpl".split()
+)
+# A name with `.env.` that ends in one of these is source, documentation or encrypted.
+_NOT_COPIES = set(
+    "js jsx mjs cjs ts tsx mts cts map py pyi md mdx rst enc encrypted sops gpg asc age".split()
+)
 _IMAGES = {".png", ".jpg", ".jpeg", ".webp"}
 _MOVING = {".gif", ".mp4", ".webm"}
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -224,8 +230,8 @@ def _unlisted(error: OSError) -> None:
 
 
 def _is_env_file(name: str, top: bool) -> bool:
-    """`.env*`, `*.env` and `*.env.*`, less templates, source and documentation."""
-    name = name.lower()  # `PROD.ENV` holds secrets too
+    """`.env*`, `*.env` and `*.env.*`, less templates and what only sounds like one."""
+    name = name.lower().rstrip("~")  # `PROD.ENV` and a backup `prod.env~` hold secrets too
     if name.startswith(".env"):
         # A top folder's `.env.example` is read all the same, as it always has been.
         return top or Path(name).suffix not in _TEMPLATES
@@ -233,7 +239,9 @@ def _is_env_file(name: str, top: bool) -> bool:
         kind = re.split(r"[._-]", name.removesuffix(".env"))[-1]
         return f".{kind}" not in _TEMPLATES  # `example.env`, `app.sample.env`
     # `prod.env.local`, `config.env.bak-2026`: a copy can have any ending.
-    return ".env." in name and Path(name).suffix not in _TEMPLATES | _CODE
+    _, found, rest = name.partition(".env.")
+    parts = rest.split(".")
+    return bool(found) and _FILLED_LATER.isdisjoint(parts) and parts[-1] not in _NOT_COPIES
 
 
 def _env_files() -> list[Path]:

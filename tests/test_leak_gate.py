@@ -884,6 +884,8 @@ def test_a_file_that_is_not_the_projects_env_file_is_not_read(repo, name):
         "config.env.bak-cutover-20261119-215106",  # a suffix no list would name
         "PROD.ENV.LOCAL",
         "example.env.local",  # a filled-in copy of the template
+        "load.env.sh",
+        "prod.env~",  # an editor's backup
     ],
 )
 def test_a_file_named_something_dot_env_dot_something_is_read(repo, name):
@@ -908,6 +910,17 @@ def test_a_short_value_in_a_file_named_prod_env_local_is_read(repo):
         "next.env.d.ts",
         "test.env.py",
         "setup.env.md",
+        "app.env.j2",
+        "app.env.tmpl",
+        "app.env.tpl",
+        "app.env.example.bak",
+        "app.env.example~",
+        "prod.env.sops",
+        "prod.env.enc",
+        "prod.env.asc",
+        "env.env.d.mts",
+        "vite.env.js.map",
+        "setup.env.rst",
         "node_modules/pkg/prod.env.local",
     ],
 )
