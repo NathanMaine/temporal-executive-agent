@@ -25,7 +25,60 @@ Reliability and validation fixes from the recent hardening passes:
   previous files in place. The two replacements happen one at a time.
 - `make test` and `make run` work from a fresh clone.
 
+Fixes to the demo's leak gate (`scripts/demo/leak_scan.py`) in the latest pass:
+
+- Text typed into an unpushed merge or conflict resolution is now scanned.
+- Forced git colors no longer make staged or uncommitted changes look empty.
+- Replaced and staged versions of a picture are now read with OCR.
+- `--self-test` run from a git hook no longer touches the real repository.
+
+| Cycles and unknown dependencies | Input warnings and rejected runs |
+| --- | --- |
+| ![Dependency cycle demo](docs/demo/gifs/02-dependency-cycle.gif) | ![Input guardrails demo](docs/demo/gifs/03-input-guardrails.gif) |
+
 ## Architecture and lifecycle
+
+### System
+
+One local process. It reads one file, writes two, and calls nothing over the network.
+
+```mermaid
+flowchart LR
+    subgraph ingress["Ingress"]
+        user["You or a script"]
+        input["Task file (JSON)"]
+    end
+    subgraph core["tea, one local process"]
+        cli["cli.py: parse and report"]
+        loader["loader.py: validate"]
+        order["planner.py: order"]
+        writer["planner.py: write"]
+    end
+    subgraph disk["Output directory"]
+        state["state.json"]
+        plan["plan.md"]
+    end
+    user -->|"tea plan"| cli
+    cli --> loader
+    input --> loader
+    loader -->|"tasks and warnings"| cli
+    cli --> order
+    cli --> writer
+    writer --> state
+    writer --> plan
+    cli -->|"messages and exit code"| user
+```
+
+| Part | What it does |
+| --- | --- |
+| [cli.py](src/tea/cli.py) | Parses `tea plan`, turns failures into one `tea: error:` line, and protects the input file. |
+| [loader.py](src/tea/loader.py) | The input boundary. Validates types, dates and ids, assigns missing ids, collects warnings. |
+| [planner.py](src/tea/planner.py) | Orders tasks, handles cycles (strongly connected components), writes both outputs. |
+
+### One run
+
+There are no retries. A run that fails on its input or output exits 1, and you run it again
+after fixing the cause.
 
 ```mermaid
 sequenceDiagram
@@ -47,20 +100,39 @@ sequenceDiagram
             C-->>U: tea error line, exit 1, no files written
         else Safe to write
             C->>P: write the plan
-            P->>F: stage both files, then replace state.json and plan.md
-            C-->>U: warnings on stderr, file paths on stdout, exit 0
+            alt Writing fails
+                P-->>C: error
+                C-->>U: tea error line, exit 1
+            else Writing succeeds
+                P->>F: stage both files, then replace state.json and plan.md
+                C-->>U: warnings on stderr, file paths on stdout, exit 0
+            end
         end
     end
 ```
 
-| Part | What it does |
-| --- | --- |
-| [cli.py](src/tea/cli.py) | Parses `tea plan`, turns failures into one `tea: error:` line, and protects the input file. |
-| [loader.py](src/tea/loader.py) | The input boundary. Validates types, dates and ids, assigns missing ids, collects warnings. |
-| [planner.py](src/tea/planner.py) | Orders tasks, handles cycles (strongly connected components), writes both outputs. |
+### One task
 
-The only state is what a run writes to the output directory. Nothing is read back on the next
-run.
+What happens to each task while the planner orders them:
+
+```mermaid
+stateDiagram-v2
+    [*] --> Validating
+    Validating --> Rejected: any task is invalid
+    Validating --> Waiting: the whole file is valid
+    Waiting --> Ready: all its dependencies are placed
+    Waiting --> Forced: no task at all is ready
+    Ready --> Placed: undated first, then earliest date, then title
+    Forced --> Placed: picked from a cycle or blocked group
+    Placed --> Flagged: a dependency was not honored
+    Placed --> [*]
+    Flagged --> [*]
+    Rejected --> [*]
+```
+
+"Forced" only happens with a dependency cycle or an unknown dependency. "Flagged" tasks are
+the ones named in the warnings. The only state kept after a run is what it wrote to the output
+directory, and nothing is read back on the next run.
 
 ## Visual walkthrough
 
@@ -90,8 +162,6 @@ You still get a plan and exit code 0. Each dependency the order breaks is listed
 `state.json` and in `plan.md`. A script that must fail on a broken dependency should check
 `warnings` in `state.json`.
 
-![Dependency cycle demo](docs/demo/gifs/02-dependency-cycle.gif)
-
 ![Cycle and unknown-dependency warnings beside plan.md](docs/demo/screenshots/04-dependency-cycle.png)
 
 ### 5. Typos do not pass silently
@@ -105,8 +175,6 @@ key appears twice in one task, the last value is used and the key is named.
 
 Invalid input, and an `--out` that would overwrite the task file, exit 1 with one line that
 says why. Neither writes a file.
-
-![Input guardrails demo](docs/demo/gifs/03-input-guardrails.gif)
 
 ![Three rejected runs with their error lines](docs/demo/screenshots/06-fails-closed.png)
 
@@ -182,9 +250,9 @@ python -m playwright install chromium
 python scripts/demo/run_demo_capture.py
 ```
 
-Before publishing new captures, run the leak gate. It needs `git`, `tesseract` and `ffmpeg`. It
-checks the README, `docs/`, `scripts/demo/`, untracked files, and staged, modified and
-unpushed changes for your username, home path, hostname, git identity, `.env` values, common
+Before publishing new captures, run the leak gate. It needs `git` 2.36 or newer, `tesseract` and
+`ffmpeg`. It checks the README, `docs/`, `scripts/demo/`, untracked files, and staged, modified
+and unpushed changes for your username, home path, hostname, git identity, `.env` values, common
 secret formats, private IP addresses and non-example email addresses. It reads images, and one
 frame per second of each GIF and video, with OCR. A file it cannot read counts as a finding.
 Pattern matching cannot catch every kind of secret.

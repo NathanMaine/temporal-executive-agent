@@ -194,9 +194,9 @@ def storyboard(work: Path) -> list[dict[str, Any]]:
         plan(work, "duplicate-id.json", "rejected", 1, "duplicate id"),
         plan(work, "keep/state.json", "keep", 1, "also an output file"),
     ]
-    if (work / "rejected").exists() or (
-        work / "keep" / "state.json"
-    ).read_bytes() != before:
+    created = (work / "rejected").exists()
+    unchanged = (work / "keep" / "state.json").read_bytes() == before
+    if created or not unchanged:
         raise SystemExit("a rejected run changed files")
     scenes.append(
         scene(
@@ -206,7 +206,7 @@ def storyboard(work: Path) -> list[dict[str, Any]]:
             [1],
             steps,
             "checked after the three runs",
-            "rejected/  was not created\n\nkeep/state.json  is byte for byte\nthe task file it was before",
+            f"rejected/ exists: {created}\nkeep/state.json unchanged: {unchanged}",
             split=(3, 1),
         )
     )
