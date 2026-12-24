@@ -682,3 +682,144 @@ def test_an_env_file_in_a_folder_that_cannot_be_entered_stops_the_gate(
             leak_scan.build_blocklist()
     finally:
         (repo / "data").chmod(0o700)
+
+
+@pytest.mark.parametrize("text", ["by zq today", "/srv/zq/notes", "zq_laptop", "ZQ."])
+def test_a_short_name_is_found_as_a_whole_word(text):
+    assert leak_scan.scan_text(text, {"zq": "os username"}) == {"os username"}
+
+
+@pytest.mark.parametrize("text", ["zqx", "azq", "zq9"])
+def test_a_short_name_inside_a_longer_word_is_not_found(text):
+    assert not leak_scan.scan_text(text, {"zq": "os username"})
+
+
+@pytest.mark.parametrize("name", ["zq", "zqv"])
+def test_a_short_user_name_is_on_the_blocklist(repo, monkeypatch, name):
+    monkeypatch.setenv("USER", name)
+
+    assert leak_scan.build_blocklist().get(name) == "os username"
+
+
+def test_a_one_character_name_is_still_left_out(repo, monkeypatch):
+    monkeypatch.setenv("USER", "q")
+
+    assert "q" not in leak_scan.build_blocklist()
+
+
+def test_a_short_folder_two_levels_up_is_not_treated_as_a_name(tmp_path, monkeypatch):
+    path = tmp_path / "zq" / "work" / "repo"
+    path.parent.mkdir(parents=True)
+    _isolate_git(monkeypatch)
+    _new_repo(path)
+    monkeypatch.setattr(leak_scan, "REPO", path)
+
+    assert "zq" not in leak_scan.build_blocklist()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "PIN=482",
+        'PIN="482"',
+        "PIN: 482",
+        '"PIN": "482"',
+        "export PIN = '482'",
+        'os.environ["PIN"] = "482"',
+    ],
+)
+def test_a_short_env_value_is_found_next_to_its_name(repo, text):
+    _write(repo, ".env", "export PIN=482  # door\n")
+
+    assert ".env setting" in leak_scan.scan_text(text, leak_scan.build_blocklist())
+
+
+@pytest.mark.parametrize(
+    "text",
+    # The last is a variable in code: the name must be written as the file writes it.
+    ["482", "room 482", "PIN=4820", "PIN=481", "SPIN=482", "DB_PIN=482", "pin = 482"],
+)
+def test_a_short_env_value_away_from_its_name_is_not_found(repo, text):
+    _write(repo, ".env", "PIN=482\n")
+
+    assert ".env setting" not in leak_scan.scan_text(text, leak_scan.build_blocklist())
+
+
+@pytest.mark.parametrize("line", ["DEBUG=1", "A=", 'A="  "', "=ab", "# A=ab"])
+def test_an_env_line_with_nothing_to_match_adds_no_setting(repo, line):
+    _write(repo, ".env", line + "\n")
+
+    assert ".env setting" not in leak_scan.build_blocklist().values()
+
+
+def test_short_values_are_not_searched_for_in_picture_bytes():
+    blocklist = {"zq": "os username", "A=zq": ".env setting"}
+    data = b"\xff\xd8\x00 A=zq \x00\xff\xd9"
+
+    assert not leak_scan.scan_bytes(data, blocklist, ".jpg")
+
+
+def test_the_self_test_passes_with_short_values(repo, monkeypatch):
+    monkeypatch.setenv("USER", "zq")
+    _write(repo, ".env", "Pin=4x\n")
+
+    leak_scan.self_test()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'os.getenv("PIN", "482")',
+        'os.getenv("PIN") or "482"',
+        'process.env.PIN || "482"',
+        'process.env.PIN ?? "482"',
+        "${PIN:-482}",
+        "PIN := 482",
+        'PIN: str = "482"',
+        '{\\"PIN\\": \\"482\\"}',
+        "Set PIN=482.",
+    ],
+)
+def test_a_short_env_value_written_as_a_fallback_or_escaped_is_found(repo, text):
+    _write(repo, ".env", "PIN=482\n")
+
+    assert ".env setting" in leak_scan.scan_text(text, leak_scan.build_blocklist())
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["PIN = 482.5", "PIN: 482-a", "PIN:\n482", "PIN=\n\n482", '["PIN", 4820]'],
+)
+def test_a_short_env_value_is_not_matched_into_the_next_thing(repo, text):
+    _write(repo, ".env", "PIN=482\n")
+
+    assert ".env setting" not in leak_scan.scan_text(text, leak_scan.build_blocklist())
+
+
+@pytest.mark.parametrize("name", [".env.example", ".env.local.template"])
+def test_a_short_placeholder_in_a_top_folder_template_is_not_a_setting(repo, name):
+    _write(repo, name, "PORT=80\n")
+
+    assert ".env setting" not in leak_scan.build_blocklist().values()
+
+
+@pytest.mark.parametrize("word", ["on", "off", "no", "yes", "No"])
+def test_a_switch_is_not_a_secret(repo, word):
+    _write(repo, ".env", f"DEBUG={word}\n")
+
+    assert ".env setting" not in leak_scan.build_blocklist().values()
+
+
+@pytest.mark.parametrize("content", [b"\xef\xbb\xbfPIN=482\n", b"export\tPIN=482\n"])
+def test_the_name_is_read_past_a_byte_order_mark_or_a_tab(repo, content):
+    _write(repo, ".env", content)
+
+    assert leak_scan.build_blocklist().get("PIN=482") == ".env setting"
+
+
+def test_a_short_path_above_the_repository_is_not_treated_as_a_name(monkeypatch):
+    monkeypatch.setattr(leak_scan, "REPO", Path("/w/repo"))
+    monkeypatch.setattr(leak_scan, "_setting", lambda *args: "")
+    monkeypatch.setattr(leak_scan, "_env_files", lambda: [])
+
+    assert "/w" not in leak_scan.build_blocklist()
