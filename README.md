@@ -271,13 +271,16 @@ To run the gate on every push, install it once in your clone:
 python3 scripts/demo/leak_scan.py --install-hook
 ```
 
-The hook reads only what the push would send: the commits the remote does not have, their
-messages, changed file names, tag messages and branch or tag names. A finding stops the push.
+The hook asks the remote what it already holds, then reads only what the push would add: the
+commits, their messages, changed file names, tag messages and branch or tag names. A finding
+stops the push. It does not rely on remote-tracking refs, which can be stale. A push to an
+empty remote reads the whole history, where the name in `LICENSE` counts as a finding.
 Commit and tag messages may name the author, so names and email addresses are not flagged
 there. A tag on a file or tree stops the push because the gate cannot read it. The hook also
 stops the push if the gate cannot run, for example on an old checkout that lacks it.
 `git push --no-verify` skips the hook. It is not installed by cloning, it does not replace an
-existing hook, and LFS content is not read.
+existing hook, and LFS content is not read. It runs the script in the checked-out tree, so do
+not push while code you have not reviewed is checked out.
 
 ## Limits and not implemented
 

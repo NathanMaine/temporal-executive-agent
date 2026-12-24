@@ -292,3 +292,116 @@ def test_installing_is_refused_when_git_looks_for_hooks_elsewhere(work, tmp_path
     assert result.returncode != 0
     assert not (tmp_path / "shared-hooks").exists()
     assert not (work / ".git/hooks/pre-push").exists()
+
+
+def _raw_commit(repo, extra_headers, message):
+    """Commit an object written by hand, for headers that `git commit` will not produce."""
+    head = _out(repo, "rev-parse", "HEAD")
+    tree = _out(repo, "rev-parse", "HEAD^{tree}")
+    who = "Demo Person <demo@example.com> 1700000000 +0000"
+    body = (
+        f"tree {tree}\nparent {head}\nauthor {who}\ncommitter {who}\n"
+        f"{extra_headers}\n{message}\n"
+    )
+    sha = subprocess.run(
+        ["git", "-C", str(repo), "hash-object", "-t", "commit", "-w", "--stdin"],
+        input=body,
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    ).stdout.strip()
+    _git(repo, "update-ref", "refs/heads/main", sha)
+
+
+def test_tracking_refs_from_an_old_remote_url_are_not_trusted(work, tmp_path):
+    _change(work, HOME_PATH)
+    _passes(work, "--no-verify", "origin", "main")
+    public = _bare(tmp_path / "public.git")
+    _git(work, "remote", "set-url", "origin", str(public))
+
+    assert "home path" in _blocked(work, "origin", "main")
+
+
+def test_a_branch_deleted_on_the_server_is_scanned_again(work, tmp_path):
+    _git(work, "switch", "-qc", "leak")
+    _change(work, HOME_PATH)
+    _passes(work, "--no-verify", "origin", "leak")
+    _git(tmp_path / "remote.git", "update-ref", "-d", "refs/heads/leak")
+
+    assert "home path" in _blocked(work, "origin", "leak:again")
+
+
+def test_a_leak_in_a_merged_tag_header_blocks_the_push(work):
+    header = (
+        f"mergetag object {ZEROS}\n type commit\n tag side\n \n built in {HOME_PATH}\n"
+    )
+    _raw_commit(work, header, "merge side")
+
+    assert "home path" in _blocked(work, "origin", "main")
+
+
+def test_an_encoding_header_does_not_hide_a_message(work):
+    # An even byte count, so that git's conversion from UTF-16 succeeds and garbles it.
+    _raw_commit(work, "encoding UTF-16\n", f"built  in {HOME_PATH}")
+
+    assert "home path" in _blocked(work, "origin", "main")
+
+
+def test_a_log_encoding_setting_does_not_hide_a_message(work):
+    _git(work, "config", "i18n.logOutputEncoding", "UTF-16")
+    _git(work, "commit", "-q", "--allow-empty", "-m", f"built in {HOME_PATH}")
+
+    assert "home path" in _blocked(work, "origin", "main")
+
+
+def test_the_name_stored_inside_a_tag_is_scanned(work):
+    _git(work, "tag", "-a", PRIVATE_IP, "-m", "release")
+
+    assert "private ip" in _blocked(
+        work, "origin", f"refs/tags/{PRIVATE_IP}:refs/tags/v1"
+    )
+
+
+def test_a_source_revision_with_spaces_is_understood(work):
+    _change(work, "x = 2\n", message="clean change")
+
+    _passes(work, "origin", "HEAD^{/clean change}:refs/heads/topic")
+
+
+def test_a_branch_name_with_a_home_folder_in_it_is_not_a_home_path(work):
+    branch = (
+        "feature/" + "home/redesign"
+    )  # assembled so this file does not trip the gate
+    _git(work, "branch", branch)
+
+    _passes(work, "origin", branch)
+
+
+def test_tags_on_files_already_on_the_remote_do_not_break_a_push(work):
+    for name, rev in (("blob", "HEAD:src/app.py"), ("tree", "HEAD^{tree}")):
+        _git(work, "tag", name, _out(work, "rev-parse", rev))
+    _passes(work, "--no-verify", "origin", "blob", "tree")
+    _change(work, "x = 2\n")
+
+    assert "scanned 1 pushed commits" in _passes(work, "origin", "main")
+
+
+def test_env_values_from_the_main_worktree_apply_in_a_linked_one(work, tmp_path):
+    value = "zzqq" + "value12345"
+    _write(work, ".env", f"API_TOKEN={value}\n")
+    linked = tmp_path / "linked"
+    _git(work, "worktree", "add", "-q", str(linked), "-b", "feature")
+    _write(linked, "scripts/demo/leak_scan.py", SCRIPT.read_bytes())
+    _change(linked, f"token = '{value}'\n")
+
+    assert ".env value" in _blocked(linked, "origin", "feature")
+
+
+def test_a_remote_that_cannot_be_listed_is_a_finding(work, tmp_path, monkeypatch):
+    monkeypatch.setattr(leak_scan, "REPO", work)
+    line = f"refs/heads/main {_out(work, 'rev-parse', 'HEAD')} refs/heads/main {ZEROS}"
+
+    findings, _ = leak_scan.gate_push(str(tmp_path / "missing.git"), [line], {})
+
+    assert findings == ["nothing scanned: git ls-remote failed"]
