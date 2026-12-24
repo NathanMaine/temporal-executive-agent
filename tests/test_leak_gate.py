@@ -764,3 +764,62 @@ def test_the_self_test_passes_with_short_values(repo, monkeypatch):
     _write(repo, ".env", "Pin=4x\n")
 
     leak_scan.self_test()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'os.getenv("PIN", "482")',
+        'os.getenv("PIN") or "482"',
+        'process.env.PIN || "482"',
+        'process.env.PIN ?? "482"',
+        "${PIN:-482}",
+        "PIN := 482",
+        'PIN: str = "482"',
+        '{\\"PIN\\": \\"482\\"}',
+        "Set PIN=482.",
+    ],
+)
+def test_a_short_env_value_written_as_a_fallback_or_escaped_is_found(repo, text):
+    _write(repo, ".env", "PIN=482\n")
+
+    assert ".env setting" in leak_scan.scan_text(text, leak_scan.build_blocklist())
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["PIN = 482.5", "PIN: 482-a", "PIN:\n482", "PIN=\n\n482", '["PIN", 4820]'],
+)
+def test_a_short_env_value_is_not_matched_into_the_next_thing(repo, text):
+    _write(repo, ".env", "PIN=482\n")
+
+    assert ".env setting" not in leak_scan.scan_text(text, leak_scan.build_blocklist())
+
+
+@pytest.mark.parametrize("name", [".env.example", ".env.local.template"])
+def test_a_short_placeholder_in_a_top_folder_template_is_not_a_setting(repo, name):
+    _write(repo, name, "PORT=80\n")
+
+    assert ".env setting" not in leak_scan.build_blocklist().values()
+
+
+@pytest.mark.parametrize("word", ["on", "off", "no", "yes", "No"])
+def test_a_switch_is_not_a_secret(repo, word):
+    _write(repo, ".env", f"DEBUG={word}\n")
+
+    assert ".env setting" not in leak_scan.build_blocklist().values()
+
+
+@pytest.mark.parametrize("content", [b"\xef\xbb\xbfPIN=482\n", b"export\tPIN=482\n"])
+def test_the_name_is_read_past_a_byte_order_mark_or_a_tab(repo, content):
+    _write(repo, ".env", content)
+
+    assert leak_scan.build_blocklist().get("PIN=482") == ".env setting"
+
+
+def test_a_short_path_above_the_repository_is_not_treated_as_a_name(monkeypatch):
+    monkeypatch.setattr(leak_scan, "REPO", Path("/w/repo"))
+    monkeypatch.setattr(leak_scan, "_setting", lambda *args: "")
+    monkeypatch.setattr(leak_scan, "_env_files", lambda: [])
+
+    assert "/w" not in leak_scan.build_blocklist()
