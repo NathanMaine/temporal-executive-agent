@@ -259,15 +259,16 @@ and unpushed changes for your username, home path, hostname, git identity, `.env
 secret formats, private IP addresses and non-example email addresses. It reads images, and one
 frame per second of each GIF and video, with OCR. A file it cannot read counts as a finding.
 Pattern matching cannot catch every kind of secret.
-It reads `.env*` files in every folder except installed packages. Below the top folder it skips
-templates (`.env.example`, `.sample`, `.template`, `.dist`). A value of four characters or more
+It reads `.env*` and `*.env` files in every folder except installed packages. It skips templates
+named like `example.env` or `app.sample.env`, and, below the top folder, `.env.example`,
+`.env.sample`, `.env.template` and `.env.dist`. A value of four characters or more
 counts wherever it appears, so a plain one such as a port number can raise a false alarm. A
 `.env` value of two or three characters counts only next to its name on one line, as in
 `PIN=482`, `PIN: "482"` or `getenv("PIN", "482")`. Written another way, such as on its own or as
 `ENV PIN 482`, it is not caught. Neither are `on`, `off`, `no`, `yes`, a short value in a
 template, one in the metadata of a picture or video, or any value of one character. A user,
 host or git name of two or three characters counts as a whole word, so a user called `dev` also
-blocks `npm run dev`. Files named like `prod.env` are not read.
+blocks `npm run dev`.
 
 ```bash
 python scripts/demo/leak_scan.py --self-test

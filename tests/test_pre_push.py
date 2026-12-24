@@ -492,3 +492,11 @@ def test_a_quoted_env_value_from_a_subfolder_blocks_the_push(work):
     _change(work, f"token = '{value}'\n")
 
     assert ".env value" in _blocked(work, "origin", "main")
+
+
+def test_a_value_from_a_prod_env_file_blocks_the_push(work):
+    _write(work, ".git/info/exclude", "scripts/\nprod.env\n")
+    _write(work, "prod.env", "DB_PASSWORD=" + "zebra-fish-9931\n")
+    _change(work, "password = 'zebra-fish-9931'\n")
+
+    assert ".env value" in _blocked(work, "origin", "main")

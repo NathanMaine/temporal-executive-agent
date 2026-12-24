@@ -823,3 +823,53 @@ def test_a_short_path_above_the_repository_is_not_treated_as_a_name(monkeypatch)
     monkeypatch.setattr(leak_scan, "_env_files", lambda: [])
 
     assert "/w" not in leak_scan.build_blocklist()
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "prod.env",
+        ".secrets.env",
+        "docker/common.env",
+        "services/api/app-prod.env",
+        "services/example-api.env",  # `example` is not what kind of file it is
+    ],
+)
+def test_a_file_named_something_dot_env_is_read(repo, name):
+    _write(repo, name, f"A={VALUE}\n")
+
+    assert leak_scan.build_blocklist().get(VALUE) == ".env value"
+
+
+def test_a_short_value_in_a_file_named_something_dot_env_is_read(repo):
+    _write(repo, "prod.env", "PIN=482\n")
+
+    assert leak_scan.build_blocklist().get("PIN=482") == ".env setting"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "example.env",
+        "Example.env",
+        ".example.env",
+        "app.template.env",
+        "prod-sample.env",
+        "services/api/dist.env",
+        "services/api/sample.env",
+    ],
+)
+def test_a_template_named_something_dot_env_is_not_read(repo, name):
+    _write(repo, name, f"A={VALUE}\n")
+
+    assert VALUE not in leak_scan.build_blocklist()
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["config.env.js", "prod.env.example", "environment", "node_modules/pkg/prod.env"],
+)
+def test_a_file_that_is_not_the_projects_env_file_is_not_read(repo, name):
+    _write(repo, name, f"A={VALUE}\n")
+
+    assert VALUE not in leak_scan.build_blocklist()
