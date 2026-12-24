@@ -73,14 +73,16 @@ Line numbers refer to commit `01da092`. Each P0-P2 row was reproduced in a throw
 | F39 | P2 | DEFERRED | Silent failure | `scripts/demo/leak_scan.py` (`_changes`) | `--remerge-diff` reruns a custom merge driver, so text the driver generates shows no difference. The scan also runs the driver. | Disable configured drivers for the scan. | Unit test |
 | F40 | P2 | COMPLETED | Silent failure | `scripts/demo/leak_scan.py` (git calls) | With a `git replace` ref, the gate reads the replacement and a push sends the original. | `--no-replace-objects` on every git call. | `pytest tests/test_leak_gate.py -k replace_ref` |
 | F41 | P2 | DEFERRED | Coverage | `scripts/demo/leak_scan.py` (`scan_changes`) | For LFS files only the pointer is scanned, while a push uploads the content. | Report an added pointer as unread. | Unit test |
-| F44 | P2 | DEFERRED | Silent failure | `scripts/demo/leak_scan.py` (`scan_changes`) | A `diff` attribute makes git show a binary as text, so the binary and picture pass skips it. | Decide binary from each new blob's bytes, not from `--numstat`. | Unit test |
+| F44 | P2 | COMPLETED | Silent failure | `scripts/demo/leak_scan.py` (`scan_changes`) | A `diff` attribute makes git show a binary as text, so the binary and picture pass skips it. | Also check each changed file's bytes for NUL. | `pytest tests/test_leak_gate.py -k forced_to_text` |
 | F10 | P2 | DEFERRED | Performance | `src/tea/planner.py` (`sequence_tasks`) | O(n^2). 5,000 independent tasks take 2.8s, 20,000 take 47s (measured in the third pass). | Kahn's algorithm with a heap. | Timing test |
 | F11 | P2 | DEFERRED | CI blind spot | `.github/workflows/ci.yml:14-20` | Only `pytest`, only 3.11. | Add `ruff check`, `mypy src`, version matrix. | CI run |
 | F37 | P3 | DEFERRED | Output | `scripts/demo/leak_scan.py:336` | A leak in a file name is echoed in the finding's location. | Mask it. | Unit test |
 | F42 | P3 | DEFERRED | Coverage | `scripts/demo/leak_scan.py` (`scan_changes`) | The name of a readable binary file, added and later removed, is not scanned. | Scan changed file names. | Unit test |
 | F43 | P3 | DEFERRED | False positive | `scripts/demo/leak_scan.py` (`_changes`) | A merge can report content already pushed on another branch or taken from upstream. It fails closed. | Skip content that is already pushed. | Unit test |
-| F45 | P3 | DEFERRED | Silent failure | `scripts/demo/leak_scan.py` (`scan_changes`) | A staged binary named like `0:x.bin` is read as `x.bin`. It is caught once committed. | Read it as `:0:<name>`. | Unit test |
-| F46 | P3 | DEFERRED | Failure semantics | `scripts/demo/leak_scan.py` (`scan_changes`) | A staged binary that is missing on disk and hidden by `assume-unchanged` ends the scan with a traceback. It fails closed. | Skip the read when there is no file. | Unit test |
+| F45 | P3 | COMPLETED | Silent failure | `scripts/demo/leak_scan.py` (`scan_changes`) | A staged binary named like `0:x.bin` is read as `x.bin`. It is caught once committed. | Read staged and committed files by blob id. | `pytest tests/test_leak_gate.py -k stage_number` |
+| F46 | P3 | COMPLETED | Failure semantics | `scripts/demo/leak_scan.py` (`scan_changes`) | A staged binary that is missing on disk and hidden by `assume-unchanged` ends the scan with a traceback. It fails closed. | Read the stored blob unless the file on disk differs. | `pytest tests/test_leak_gate.py -k assume_unchanged` |
+| F47 | P3 | DEFERRED | Coverage | `scripts/demo/leak_scan.py` (`scan_changes`) | Unreadable bytes with no NUL count as text, so a staged or unpushed version is not flagged as a binary the gate cannot read. | Treat bytes that are not UTF-8 as binary. This also flags Latin-1 text. | Unit test |
+| F48 | P3 | DEFERRED | False positive | `scripts/demo/leak_scan.py` (`scan_changes`) | An unstaged file in a UTF-16 `working-tree-encoding`, or a staged text file with a NUL far into it, is reported as unreadable. It fails closed. | Accept, or decode by attribute. | Unit test |
 | F12 | P3 | DEFERRED | Cosmetic | `src/tea/planner.py` (`write_plan`) | Double space before the details. | Drop it. | Unit test |
 | F13 | P3 | DEFERRED | Hygiene | `src/tea/*.py`; `tests/test_tea_cli.py:4-6` | Format drift; `sys.path` hack; unfilled `.specify` constitution. | Clean up. | Checks |
 | F14 | P3 | DEFERRED | Scheduling | `src/tea/planner.py` (`sequence_tasks`) | A task with an unknown dependency waits until nothing else is ready. | Treat it as non-blocking. | Unit test |
@@ -102,11 +104,11 @@ In order: F30, F31, F32, F33. All are in the leak gate, which was rewritten afte
 
 An independent review of the batch found one regression in the first F30 fix: comparing a merge with its first parent re-reported already pushed content after a `git pull --no-rebase`. It now uses `--remerge-diff`, and two tests cover it and a conflict resolution.
 
-A second review of the merge scan found F38-F43 and no P1. All six were reproduced in throwaway repositories. This repository has no symlinks, replace refs, merge drivers or LFS files. F38 and F40 were fixed afterwards, with seven more tests (109 passed locally). A review of that fix found no P1 and nothing it broke, one leftover case of F38 (a link whose data holds NUL bytes, now fixed) and F44-F46.
+A second review of the merge scan found F38-F43 and no P1. All six were reproduced in throwaway repositories. This repository has no symlinks, replace refs, merge drivers or LFS files. F38 and F40 were fixed afterwards, with seven more tests (109 passed locally). A review of that fix found no P1 and nothing it broke, one leftover case of F38 (a link whose data holds NUL bytes, now fixed) and F44-F46. F44-F46 were fixed next, with ten more tests (119 passed locally). A review of that fix found no P1. It found one miss the fix had introduced (a link target left out of the diff under `core.bigFileThreshold`), now fixed, and F48.
 
 ## 5. Deferred Backlog and Open Product Questions
 
-Deferred: F10-F16, F20-F26, F29, F34-F37, F39, F41-F46.
+Deferred: F10-F16, F20-F26, F29, F34-F37, F39, F41-F43, F47, F48.
 
 - **OD-1: replanning and deltas (F6).** Define what a delta contains, where history lives and how completion is expressed.
 - **OD-2: ordering policy (F7).** Recommendation: a task's effective due date is the earliest among its own and those of everything it blocks; tasks with none go last.
@@ -132,7 +134,7 @@ These are local runs on macOS. CI (Linux, Python 3.11) on pull request #6 at `2b
 
 ## 7. Residual Risk
 
-- With F34-F36, F39, F41, F42, F44 and F45 open, a clean gate result does not prove that a push is free of leaks.
+- With F34-F36, F39, F41, F42 and F47 open, a clean gate result does not prove that a push is free of leaks.
 - The gate now needs `git` 2.36 or newer when there is an unpushed merge; an older one reports "nothing scanned".
 - After a merge, what a conflict resolution keeps from either side is not reported again. Those lines are covered by the side's own commit, or were already pushed.
 - GIFs and videos are sampled at one frame per second, so text shown more briefly can be missed. OCR and pattern matching can miss things.
