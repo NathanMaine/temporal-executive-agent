@@ -1,0 +1,7 @@
+[
+  {"id": "notes", "title": "Draft release notes (Alex Rivera)", "due_date": "2030-03-08", "dependencies": ["freeze"]},
+  {"id": "freeze", "title": "Freeze scope for the acme.example launch", "due_date": "2030-03-04"},
+  {"id": "qa", "title": "Run regression pass (Jordan Taylor)", "due_date": "2030-03-06", "dependencies": ["freeze"]},
+  {"id": "ship", "title": "Ship build to 203.0.113.10", "due_date": "2030-03-10T17:00Z", "dependencies": ["qa", "notes"]},
+  {"id": "retro", "title": "Book the retro room"}
+]

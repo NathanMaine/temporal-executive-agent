@@ -1,0 +1,6 @@
+[
+  {"id": "sign", "title": "Sign vendor contract", "due_date": "2030-04-02", "dependencies": ["budget"]},
+  {"id": "budget", "title": "Approve budget", "due_date": "2030-04-05", "dependencies": ["sign"]},
+  {"id": "kickoff", "title": "Prepare kickoff agenda (Alex Rivera)", "due_date": "2030-04-01"},
+  {"id": "onboard", "title": "Onboard vendor", "due_date": "2030-04-12", "dependencies": ["sign", "legal-review"]}
+]

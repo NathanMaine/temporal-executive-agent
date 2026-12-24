@@ -1,8 +1,120 @@
 # Temporal Executive Agent
 
 A command-line planner that orders a list of tasks by their dependencies and due dates.
-It reads a JSON task file and writes the ordered plan. It runs locally on the Python
-standard library, with no model or network calls.
+Give it a JSON task file. A successful run exits 0 and writes `plan.md` for people and
+`state.json` for programs, and it warns about each dependency the order could not honor and
+each field it ignored. It runs locally on the Python standard library, with no model or network
+calls.
+
+![Platform End-to-End Demo](docs/demo/gifs/01-hero-walkthrough.gif)
+
+[Full-resolution video (MP4, 28 seconds)](docs/demo/videos/01-hero-walkthrough.mp4). The
+commands in it are real runs on synthetic data.
+
+## What's new
+
+Reliability and validation fixes from the recent hardening passes:
+
+- Dependency cycles and unknown dependencies are reported instead of passing as a normal plan.
+- Duplicate ids, malformed due dates and wrong field types are rejected with a one-line error.
+- Unknown fields such as `depends_on`, and keys repeated within a task, are named in warnings.
+- `plan.md` shows each task id, so warnings and "after" notes can be matched to entries.
+- A run whose task file is also an output file is refused, so the input is not overwritten.
+- Line breaks and control characters in task text cannot add fake entries to `plan.md`.
+- Both output files are staged before either is replaced, so a failure while staging leaves the
+  previous files in place. The two replacements happen one at a time.
+- `make test` and `make run` work from a fresh clone.
+
+## Architecture and lifecycle
+
+```mermaid
+sequenceDiagram
+    actor U as You
+    participant C as cli.py
+    participant L as loader.py
+    participant P as planner.py
+    participant F as Output directory
+    U->>C: tea plan --tasks tasks.json --out out
+    C->>L: load the task file
+    alt Invalid input
+        L-->>C: error
+        C-->>U: tea error line, exit 1, no files written
+    else Valid input
+        L-->>C: normalized tasks and input warnings
+        C->>P: order the tasks
+        P-->>C: ordered tasks
+        alt Task file is also an output file
+            C-->>U: tea error line, exit 1, no files written
+        else Safe to write
+            C->>P: write the plan
+            P->>F: stage both files, then replace state.json and plan.md
+            C-->>U: warnings on stderr, file paths on stdout, exit 0
+        end
+    end
+```
+
+| Part | What it does |
+| --- | --- |
+| [cli.py](src/tea/cli.py) | Parses `tea plan`, turns failures into one `tea: error:` line, and protects the input file. |
+| [loader.py](src/tea/loader.py) | The input boundary. Validates types, dates and ids, assigns missing ids, collects warnings. |
+| [planner.py](src/tea/planner.py) | Orders tasks, handles cycles (strongly connected components), writes both outputs. |
+
+The only state is what a run writes to the output directory. Nothing is read back on the next
+run.
+
+## Visual walkthrough
+
+### 1. A task file goes in
+
+The input is a JSON array of tasks. `tea plan` takes that file and an output directory.
+
+![Command help beside the synthetic release task file](docs/demo/screenshots/01-overview.png)
+
+### 2. Dependencies first, then due dates
+
+A task goes after the tasks it depends on, unless a cycle makes that impossible. Among ready
+tasks the earlier due date wins. A ready task with no due date goes first.
+
+![A successful run and the resulting plan.md](docs/demo/screenshots/02-plan-a-release.png)
+
+### 3. The same order, for programs
+
+`state.json` holds a run id, a timestamp, the ordered tasks and the warnings. The id and
+timestamp are replaced with fixed values in this picture.
+
+![state.json for the release plan](docs/demo/screenshots/03-state-json.png)
+
+### 4. Cycles and unknown dependencies
+
+You still get a plan and exit code 0. Each dependency the order breaks is listed on stderr, in
+`state.json` and in `plan.md`. A script that must fail on a broken dependency should check
+`warnings` in `state.json`.
+
+![Dependency cycle demo](docs/demo/gifs/02-dependency-cycle.gif)
+
+![Cycle and unknown-dependency warnings beside plan.md](docs/demo/screenshots/04-dependency-cycle.png)
+
+### 5. Typos do not pass silently
+
+`depends_on` is not a field, so that dependency is not applied and the warning says so. When a
+key appears twice in one task, the last value is used and the key is named.
+
+![Warnings for an unknown field and a repeated key](docs/demo/screenshots/05-input-warnings.png)
+
+### 6. Rejected runs write nothing
+
+Invalid input, and an `--out` that would overwrite the task file, exit 1 with one line that
+says why. Neither writes a file.
+
+![Input guardrails demo](docs/demo/gifs/03-input-guardrails.gif)
+
+![Three rejected runs with their error lines](docs/demo/screenshots/06-fails-closed.png)
+
+### 7. Verification
+
+The test suite runs inside the walkthrough, followed by the files the walkthrough wrote.
+
+![pytest result and the generated files](docs/demo/screenshots/07-verification.png)
 
 ## Quickstart
 
@@ -17,21 +129,12 @@ python -m tea.cli plan --tasks tasks/sample.json --out out
 
 `make test` and `make run` do the setup and run the tests or the sample plan.
 
-## Output
+## Configuration
 
-- `out/plan.md`: the ordered task list. Each entry shows its id.
-- `out/state.json`: run id, timestamp, ordered tasks and warnings.
+`tea plan` takes `--tasks <file>` (required) and `--out <directory>` (default `out`). There are
+no configuration files or environment variables.
 
-Each run overwrites both files. A run whose task file is one of them is refused.
-
-## Ordering
-
-- A task comes after the tasks it depends on.
-- Among tasks that are ready, the earlier due date goes first. Ties are ordered by title.
-- A ready task with no due date goes ahead of ready tasks that have one.
-- A task does not take on the urgency of the tasks it blocks.
-
-## Task file
+### Task file
 
 A UTF-8 JSON array of objects. Every field is optional.
 
@@ -50,7 +153,55 @@ Invalid input exits with code 1 and a `tea: error:` line. A dependency cycle or 
 dependency still produces a best-effort plan with exit code 0, and is listed as a warning on
 stderr, in `state.json` and in `plan.md`.
 
-## Not implemented
+### Output
 
-Replanning, plan deltas, run history and querying are listed in [PLAN.md](PLAN.md) but not
-built. Tasks have no completion status.
+- `out/plan.md`: the ordered task list. Each entry shows its id.
+- `out/state.json`: run id, timestamp, ordered tasks and warnings.
+
+Each run overwrites both files. A run whose task file is one of them is refused.
+
+### Ordering
+
+- A task comes after the tasks it depends on.
+- Among tasks that are ready, the earlier due date goes first. Tasks with identically written
+  due dates are ordered by title (`09:00` sorts before `09:00:00`).
+- A ready task with no due date goes ahead of ready tasks that have one.
+- A task does not take on the urgency of the tasks it blocks.
+
+## Run the demo
+
+The capture script rebuilds the screenshots, GIFs and video under `docs/demo/` from the
+synthetic task files in `scripts/demo/fixtures/`. It works in a temporary directory, starts no
+server and blocks network requests from the browser. It needs `ffmpeg` on `PATH` (or
+`pip install imageio-ffmpeg`). It has been run on macOS only.
+
+```bash
+source .venv/bin/activate
+pip install -r scripts/demo/requirements.txt
+python -m playwright install chromium
+python scripts/demo/run_demo_capture.py
+```
+
+Before publishing new captures, run the leak gate. It needs `git`, `tesseract` and `ffmpeg`. It
+checks the README, `docs/`, `scripts/demo/`, untracked files, and staged, modified and
+unpushed changes for your username, home path, hostname, git identity, `.env` values, common
+secret formats, private IP addresses and non-example email addresses. It reads images, and one
+frame per second of each GIF and video, with OCR. A file it cannot read counts as a finding.
+Pattern matching cannot catch every kind of secret.
+
+```bash
+python scripts/demo/leak_scan.py --self-test
+python scripts/demo/leak_scan.py
+```
+
+## Limits and not implemented
+
+- Ordering time grows roughly with the square of the task count, so very large files are slow.
+- Deadlines are not inherited: a task that blocks an urgent one is not moved up for that reason.
+- Due dates take no time zone beyond a trailing `Z`.
+- Replanning, plan deltas, run history and querying are listed in [PLAN.md](PLAN.md) but not
+  built. Tasks have no completion status.
+
+## License
+
+[MIT](LICENSE). See also the [disclaimer](DISCLAIMER.md).

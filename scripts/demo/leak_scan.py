@@ -1,0 +1,492 @@
+"""Leak gate for publishable files: local identity, secrets, private IPs, real emails.
+
+It reads the README, docs/, scripts/demo/, untracked files, and what is staged, modified or
+committed but not pushed. Anything it cannot read is reported, never passed over. Identifiers
+are collected from this machine at run time and held in memory only. Findings name the
+category and the location, never the matched value.
+
+    python scripts/demo/leak_scan.py              # scan; needs git, tesseract and ffmpeg
+    python scripts/demo/leak_scan.py --self-test  # prove the gate catches planted leaks
+"""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import os
+import platform
+import re
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import zlib
+from collections.abc import Iterator
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+
+_SECRETS = {
+    "api key (sk-)": r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{8,}",
+    "stripe key": r"(?<![A-Za-z0-9])[srp]k_live_[A-Za-z0-9]{16,}",
+    "github token": r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}",
+    "hugging face token": r"(?<![A-Za-z0-9])hf_[A-Za-z0-9]{20,}",
+    "slack token": r"xox[abprs]-[A-Za-z0-9-]{10,}",
+    "google api key": r"AIza[A-Za-z0-9_-]{35}",
+    "aws access key": r"AKIA[0-9A-Z]{16}",
+    "bearer token": r"Bearer\s+[A-Za-z0-9._~+/-]{16,}",
+    "jwt": r"eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}",
+    "private key": r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
+}
+_PRIVATE_V4 = (
+    r"10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}"
+    r"|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.\d{1,3}){2}|169\.254(?:\.\d{1,3}){2}"
+)
+_PATTERNS = {
+    **_SECRETS,
+    "private ip": rf"(?<!\d)(?<!\d\.)(?:{_PRIVATE_V4})(?!\.?\d)",
+    "private ipv6": r"(?i)(?<![0-9a-z:])(?:f[cd][0-9a-f]{2}|fe80):[0-9a-f]{0,4}:[0-9a-f:]*",
+    "home path": r"(?:/Users/|/home/|[A-Za-z]:\\{1,2}Users\\{1,2})[A-Za-z0-9._-]+",
+}
+_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})")
+_RESERVED = re.compile(
+    r"(?:^|\.)(?:example\.(?:com|org|net)|example|test|invalid)$", re.I
+)
+_IMAGES = {".png", ".jpg", ".jpeg", ".webp"}
+_MOVING = {".gif", ".mp4", ".webm"}
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+def _git(*args: str, ok: tuple[int, ...] = (0,)) -> bytes:
+    if not shutil.which("git"):
+        raise RuntimeError("git is not installed")
+    result = subprocess.run(
+        ["git", "--no-pager", "-c", "core.quotepath=off", *args],
+        cwd=REPO,
+        capture_output=True,
+        timeout=120,
+    )
+    if result.returncode not in ok:
+        raise RuntimeError(f"git {args[0]} failed")
+    return result.stdout
+
+
+def _setting(*args: str) -> str:
+    return _git("config", *args, ok=(0, 1)).decode("utf-8", "replace").strip()
+
+
+def find_ffmpeg() -> str | None:
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    try:
+        import imageio_ffmpeg
+    except ImportError:
+        return None
+    return imageio_ffmpeg.get_ffmpeg_exe()
+
+
+def build_blocklist() -> dict[str, str]:
+    """Return {value: category} for this machine. Never write this to disk."""
+    home = str(Path.home())
+    name = _setting("user.name")
+    computer = ""
+    if shutil.which("scutil"):
+        computer = subprocess.run(
+            ["scutil", "--get", "ComputerName"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        ).stdout.strip()
+    found = [
+        (
+            "os username",
+            os.environ.get("USER") or os.environ.get("USERNAME") or getpass.getuser(),
+        ),
+        ("home directory", home),
+        ("hostname", socket.gethostname()),
+        ("hostname", socket.gethostname().split(".")[0]),
+        ("hostname", platform.node().split(".")[0]),
+        ("hostname", computer),
+        ("path above repo", str(REPO.parent)),
+        ("path above repo", f"{REPO.parent.name}/{REPO.name}"),
+        (
+            "path above repo",
+            REPO.parent.parent.name if REPO.parent.parent != Path.home() else "",
+        ),
+        ("git user.name", name),
+        ("git user.name", name.replace(" ", "")),
+        ("git user.email", _setting("user.email")),
+    ]
+    for env_file in REPO.glob(".env*"):
+        for line in env_file.read_text(encoding="utf-8", errors="replace").splitlines():
+            key, sep, value = line.partition("=")
+            if sep and not key.lstrip().startswith("#"):
+                value = value.strip()
+                if not value.startswith(("'", '"')):
+                    value = value.split(" #")[0].strip()
+                found.append((".env value", value.strip("'\"")))
+    return {value: category for category, value in found if len(value) >= 4}
+
+
+def _identifiers(text: str, blocklist: dict[str, str]) -> set[str]:
+    lowered = text.lower()
+    return {
+        category for value, category in blocklist.items() if value.lower() in lowered
+    }
+
+
+def scan_text(text: str, blocklist: dict[str, str]) -> set[str]:
+    hits = _identifiers(text, blocklist)
+    hits |= {
+        category for category, pattern in _PATTERNS.items() if re.search(pattern, text)
+    }
+    if any(not _RESERVED.search(match.group(1)) for match in _EMAIL.finditer(text)):
+        hits.add("non-reserved email")
+    return hits
+
+
+def _png_has_extra_data(data: bytes) -> bool:
+    """Text, EXIF and compressed chunks hide from a byte search, so only pixel chunks pass."""
+    if not data.startswith(_PNG_SIGNATURE):
+        return True
+    position = len(_PNG_SIGNATURE)
+    while position + 8 <= len(data):
+        length = int.from_bytes(data[position : position + 4], "big")
+        kind = data[position + 4 : position + 8]
+        if kind not in (b"IHDR", b"PLTE", b"tRNS", b"IDAT", b"IEND"):
+            return True
+        position += 12 + length
+        if kind == b"IEND":
+            return position != len(data)  # nothing may trail the image
+    return True
+
+
+def scan_bytes(data: bytes, blocklist: dict[str, str], suffix: str) -> set[str]:
+    suffix = suffix.lower()
+    if b"\x00" not in data:
+        try:
+            return scan_text(data.decode("utf-8"), blocklist)
+        except UnicodeDecodeError:
+            pass
+    runs = [run.decode("ascii") for run in re.findall(rb"[\x20-\x7e]{8,}", data)]
+    hits = scan_text("\n".join(runs), blocklist)
+    lowered = data.lower()
+    for value, category in blocklist.items():
+        if any(
+            value.lower().encode(encoding) in lowered
+            for encoding in ("utf-8", "utf-16-le")
+        ):
+            hits.add(category)
+    if suffix == ".png":
+        if _png_has_extra_data(data):
+            hits.add("png metadata or trailing data")
+    elif suffix not in _IMAGES | _MOVING:
+        hits.add("binary file the gate cannot read")
+    return hits
+
+
+def publish_files() -> list[Path]:
+    """Everything that would be published: the demo set plus any untracked file."""
+    files = {REPO / "README.md"}
+    for root in (REPO / "docs", REPO / "scripts" / "demo"):
+        files |= {p for p in root.rglob("*") if p.is_symlink() or p.is_file()}
+    untracked = _git("ls-files", "--others", "--exclude-standard", "-z").decode(
+        "utf-8", "replace"
+    )
+    files |= {REPO / name for name in untracked.split("\0") if name}
+    return sorted(p for p in files if "__pycache__" not in p.parts)
+
+
+def _changes() -> Iterator[tuple[str, list[str], str | None]]:
+    """(label, diff arguments, blob revision) for unstaged, staged and unpushed changes."""
+    yield "uncommitted change", ["diff", "HEAD"], None
+    yield "staged change", ["diff", "--cached"], ""
+    commits = ["HEAD"]
+    for upstream in ("@{upstream}", "origin/HEAD", "origin/main"):
+        if _git("rev-parse", "--verify", "-q", upstream, ok=(0, 1, 128)):
+            commits = [f"{upstream}..HEAD"]
+            break
+    for sha in _git("rev-list", *commits).decode().split():
+        yield (
+            f"unpushed commit {sha[:7]}",
+            ["diff-tree", "-r", "--root", "--no-commit-id", sha],
+            sha,
+        )
+
+
+def scan_changes(blocklist: dict[str, str]) -> set[str]:
+    findings: set[str] = set()
+    plain = ["--no-ext-diff", "--no-textconv", "--no-renames"]
+    for label, args, revision in _changes():
+        patch = _git(*args, "-p", "--unified=0", *plain)
+        # Only added lines: removed and context lines are already in the repository.
+        added = b"\n".join(
+            line[1:] for line in patch.split(b"\n") if line.startswith(b"+")
+        )
+        findings |= {
+            f"{label}: {hit}"
+            for hit in scan_text(added.decode("utf-8", "replace"), blocklist)
+        }
+        stats = _git(*args, "--numstat", "-z", "--diff-filter=AM", *plain).decode(
+            "utf-8", "replace"
+        )
+        for entry in stats.split("\0"):
+            if not entry.startswith("-\t-\t"):
+                continue  # text, already covered by the added lines
+            name = entry[4:]
+            if revision is None:
+                data = (REPO / name).read_bytes()
+            else:
+                data = _git("show", f"{revision}:{name}")
+            findings |= {
+                f"{label} {name}: {hit}"
+                for hit in scan_bytes(data, blocklist, Path(name).suffix)
+            }
+    return findings
+
+
+def _ocr(image: Path) -> str:
+    result = subprocess.run(
+        ["tesseract", str(image), "stdout"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=True,
+    )
+    return result.stdout
+
+
+def _frames(path: Path, out: Path) -> list[Path]:
+    """One frame per second of a GIF or video."""
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
+        raise RuntimeError("ffmpeg is not installed")
+    out.mkdir()
+    subprocess.run(
+        [
+            ffmpeg,
+            "-loglevel",
+            "error",
+            "-i",
+            str(path),
+            "-vf",
+            "fps=1",
+            str(out / "f%04d.png"),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=300,
+    )
+    frames = sorted(out.glob("*.png"))
+    if not frames:
+        raise RuntimeError("no frames were decoded")
+    return frames
+
+
+def scan_pictures(files: list[Path], blocklist: dict[str, str]) -> tuple[set[str], int]:
+    findings: set[str] = set()
+    count = 0
+    with tempfile.TemporaryDirectory(prefix="platform-demo-ocr-") as temp:
+        for index, path in enumerate(files):
+            suffix = path.suffix.lower()
+            if path.is_symlink() or suffix not in _IMAGES | _MOVING:
+                continue
+            where = path.relative_to(REPO)
+            try:
+                if not shutil.which("tesseract"):
+                    raise RuntimeError("tesseract is not installed")
+                for frame in (
+                    [path]
+                    if suffix in _IMAGES
+                    else _frames(path, Path(temp) / str(index))
+                ):
+                    text = _ocr(frame)
+                    count += 1
+                    # Joining the lines catches an identifier that wrapped on screen.
+                    hits = scan_text(text, blocklist) | _identifiers(
+                        text.replace("\n", ""), blocklist
+                    )
+                    findings |= {f"{where} (OCR): {hit}" for hit in hits}
+            except RuntimeError as exc:
+                findings.add(f"{where}: not read, {exc}")
+            except (OSError, subprocess.SubprocessError):
+                findings.add(f"{where}: not read, OCR failed")
+    return findings, count
+
+
+def gate(blocklist: dict[str, str]) -> tuple[list[str], dict[str, int]]:
+    """Scan everything publishable. Returns (findings, counts of what was scanned)."""
+    findings: set[str] = set()
+    counts = {"files": 0, "ocr images": 0}
+    try:
+        files = publish_files()
+        findings |= scan_changes(blocklist)
+    except RuntimeError as exc:
+        return [f"nothing scanned: {exc}"], counts
+    for path in files:
+        where = path.relative_to(REPO)
+        hits = scan_text(str(where), blocklist)
+        if path.is_symlink():
+            hits.add("symlink, not followed")
+        else:
+            hits |= scan_bytes(path.read_bytes(), blocklist, path.suffix)
+        findings |= {f"{where}: {hit}" for hit in hits}
+    picture_findings, counts["ocr images"] = scan_pictures(files, blocklist)
+    counts["files"] = len(files)
+    return sorted(findings | picture_findings), counts
+
+
+def _chunk(kind: bytes, body: bytes) -> bytes:
+    return (
+        struct.pack(">I", len(body))
+        + kind
+        + body
+        + struct.pack(">I", zlib.crc32(kind + body))
+    )
+
+
+def self_test() -> None:
+    global REPO
+    blocklist = build_blocklist()
+    categories = set(blocklist.values())
+    assert {"os username", "home directory", "path above repo"} <= categories, (
+        categories
+    )
+    for value, category in blocklist.items():
+        assert category in scan_text(f"before {value.upper()} after", blocklist), (
+            category
+        )
+
+    home = "/Users/" + "somebody"
+    planted = [  # assembled from parts so this file does not trip the gate
+        ("api key (sk-)", "sk-" + "a1b2c3d4e5f6"),
+        ("stripe key", "sk_" + "live_" + "A" * 24),
+        ("github token", "ghp_" + "A" * 36),
+        ("github token", "github_" + "pat_" + "A" * 30),
+        ("hugging face token", "hf" + "_" + "A" * 30),
+        ("slack token", "xox" + "b-123456789012-abcdef"),
+        ("google api key", "AI" + "za" + "B" * 35),
+        ("aws access key", "AKIA" + "ABCDEFGH" * 2),
+        ("bearer token", "Bearer " + "abc123def456ghi789"),
+        ("jwt", ".".join(["eyJ" + "hbGciOi", "eyJzdWIi", "c2lnbmF0"])),
+        ("private key", "-----BEGIN " + "RSA PRIVATE KEY-----"),
+        ("private ip", "10." + "1.2.3"),
+        ("private ip", "server is " + "192." + "168.1.5."),
+        ("private ip", "100." + "101.2.3"),
+        ("private ip", "169." + "254.7.9"),
+        ("private ipv6", "fd12:" + "3456::1"),
+        ("private ipv6", "fe80:" + ":1ff:fe23"),
+        ("home path", home),
+        ("home path", "C:" + "\\\\" + "Users" + "\\\\" + "someone"),
+        ("non-reserved email", "someone@" + "company.io"),
+    ]
+    for category, sample in planted:
+        assert category in scan_text(f"x {sample} y", {}), category
+    clean = (
+        "task-1 risk-based 10.0.1 203.0.113.10. 12:30:00 std::vector "
+        "alex@example.com jordan@acme.example demo@platform:/workspace$"
+    )
+    assert not scan_text(clean, {}), scan_text(clean, {})
+
+    header = _PNG_SIGNATURE + _chunk(
+        b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+    )
+    pixels = _chunk(b"IDAT", zlib.compress(b"\x00\xff\xff\xff")) + _chunk(b"IEND", b"")
+    hidden = _chunk(b"zTXt", b"c\x00\x00" + zlib.compress(home.encode()))
+    assert not scan_bytes(header + pixels, {}, ".png")
+    assert scan_bytes(header + hidden + pixels, {}, ".png")
+    assert scan_bytes(header + pixels + b"trailing", {}, ".PNG")
+    assert scan_bytes(zlib.compress(home.encode()), {}, ".gz")
+    assert scan_bytes(home.encode("utf-16-le"), {}, ".txt")
+    secret = {"hunter2-secret": ".env value"}
+    assert ".env value" in scan_bytes(
+        b"\xff\xfe\x00" + "hunter2-secret".encode("utf-16-le"), secret, ".gif"
+    )
+
+    def run(*args: str) -> None:
+        subprocess.run(
+            ["git", "-C", str(REPO), *args], check=True, capture_output=True, timeout=60
+        )
+
+    def write(name: str, text: str) -> None:
+        (REPO / name).parent.mkdir(parents=True, exist_ok=True)
+        (REPO / name).write_text(text, encoding="utf-8")
+
+    def fresh(root: str, name: str) -> None:
+        global REPO
+        REPO = Path(root) / name
+        write("README.md", "clean\n")
+        write("src/app.py", "x = 1\n")
+        run("init", "-q", "-b", "main")
+        run("config", "user.name", "Demo Person")
+        run("config", "user.email", "demo@example.com")
+        run("add", "-A")
+        run("commit", "-qm", "base")
+        run("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    def staged_then_reverted() -> None:
+        write("src/app.py", home)
+        run("add", "src/app.py")
+        write("src/app.py", "x = 1\n")
+
+    def committed_then_removed() -> None:
+        write("src/app.py", home)
+        run("commit", "-qam", "add")
+        write("src/app.py", "x = 1\n")
+        run("commit", "-qam", "remove")
+
+    cases = {
+        "staged then reverted": staged_then_reverted,
+        "committed and removed, not pushed": committed_then_removed,
+        "untracked outside docs": lambda: write("notes.txt", home),
+        "leak in a file name": lambda: write("docs/" + "10." + "1.2.3.md", "x"),
+        "symlink": lambda: (REPO / "link").symlink_to(home),
+        "picture that cannot be read": lambda: write("docs/broken.gif", "GIF89a"),
+    }
+    original, which = REPO, shutil.which
+    try:
+        with tempfile.TemporaryDirectory(prefix="platform-demo-selftest-") as temp:
+            fresh(temp, "clean")
+            assert not gate({})[0], gate({})[0]
+            for index, (label, plant) in enumerate(cases.items()):
+                fresh(temp, f"case{index}")
+                plant()
+                assert gate({})[0], label
+            for tool in ("git", "tesseract"):
+                fresh(temp, f"without-{tool}")
+                (REPO / "docs").mkdir()
+                (REPO / "docs" / "a.png").write_bytes(header + pixels)
+                shutil.which = lambda name, missing=tool: (
+                    None if name == missing else which(name)
+                )
+                assert gate({})[0], f"reports clean without {tool}"
+                shutil.which = which
+    finally:
+        REPO, shutil.which = original, which
+    print(
+        f"self-test passed: {len(planted)} planted patterns, {len(blocklist)} local identifiers, "
+        f"binary files, {len(cases)} git and file cases, missing tools"
+    )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--self-test", action="store_true")
+    if parser.parse_args().self_test:
+        self_test()
+        return 0
+    findings, counts = gate(build_blocklist())
+    for finding in findings:
+        print(f"LEAK {finding}")
+    print(
+        f"scanned {counts['files']} files, staged, modified and unpushed changes, "
+        f"{counts['ocr images']} OCR frames: {len(findings)} findings"
+    )
+    return 1 if findings else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

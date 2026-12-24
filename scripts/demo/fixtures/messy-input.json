@@ -1,0 +1,5 @@
+[
+  {"id": "draft", "title": "Draft migration plan", "due_date": "2030-05-02"},
+  {"id": "review", "title": "Review with Jordan Taylor", "due_date": "2030-05-01", "depends_on": ["draft"]},
+  {"id": "cutover", "title": "Schedule cutover", "due_date": "2030-05-09", "due_date": "2030-05-03"}
+]
