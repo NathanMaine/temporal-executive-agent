@@ -209,17 +209,27 @@ def _changes() -> Iterator[tuple[str, list[str], str | None]]:
         if _git("rev-parse", "--verify", "-q", upstream, ok=(0, 1, 128)):
             commits = [f"{upstream}..HEAD"]
             break
-    for sha in _git("rev-list", *commits).decode().split():
+    for line in _git("rev-list", "--parents", *commits).decode().splitlines():
+        sha, *parents = line.split()
+        how = ["--root", sha]
+        if len(parents) == 2:
+            # A merge shows no diff by default. This one holds what the merge itself changed,
+            # not what either side already had.
+            how = ["--remerge-diff", sha]
+        elif len(parents) > 2:
+            how = [parents[0], sha]  # no remerge for an octopus: report more, not less
         yield (
             f"unpushed commit {sha[:7]}",
-            ["diff-tree", "-r", "--root", "--no-commit-id", sha],
+            ["diff-tree", "-r", "--no-commit-id", *how],
             sha,
         )
 
 
-def scan_changes(blocklist: dict[str, str]) -> set[str]:
+def scan_changes(blocklist: dict[str, str], pictures: dict[bytes, str]) -> set[str]:
+    """Scan added text and changed binaries. Changed pictures are collected for OCR."""
     findings: set[str] = set()
-    plain = ["--no-ext-diff", "--no-textconv", "--no-renames"]
+    # Color codes would hide the leading "+" of every added line.
+    plain = ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"]
     for label, args, revision in _changes():
         patch = _git(*args, "-p", "--unified=0", *plain)
         # Only added lines: removed and context lines are already in the repository.
@@ -245,6 +255,8 @@ def scan_changes(blocklist: dict[str, str]) -> set[str]:
                 f"{label} {name}: {hit}"
                 for hit in scan_bytes(data, blocklist, Path(name).suffix)
             }
+            if Path(name).suffix.lower() in _IMAGES | _MOVING:
+                pictures.setdefault(data, f"{label} {name}")
     return findings
 
 
@@ -286,15 +298,26 @@ def _frames(path: Path, out: Path) -> list[Path]:
     return frames
 
 
-def scan_pictures(files: list[Path], blocklist: dict[str, str]) -> tuple[set[str], int]:
+def scan_pictures(
+    files: list[Path], blocklist: dict[str, str], changed: dict[bytes, str]
+) -> tuple[set[str], int]:
+    """OCR the pictures in `files`, plus any changed version that differs from all of them."""
     findings: set[str] = set()
     count = 0
+    targets = [
+        (str(path.relative_to(REPO)), path)
+        for path in files
+        if not path.is_symlink() and path.suffix.lower() in _IMAGES | _MOVING
+    ]
+    on_disk = {path.read_bytes() for _, path in targets}
     with tempfile.TemporaryDirectory(prefix="platform-demo-ocr-") as temp:
-        for index, path in enumerate(files):
+        for number, (data, label) in enumerate(changed.items()):
+            if data not in on_disk:
+                copy = Path(temp) / f"changed{number}{Path(label).suffix}"
+                copy.write_bytes(data)
+                targets.append((label, copy))
+        for index, (where, path) in enumerate(targets):
             suffix = path.suffix.lower()
-            if path.is_symlink() or suffix not in _IMAGES | _MOVING:
-                continue
-            where = path.relative_to(REPO)
             try:
                 if not shutil.which("tesseract"):
                     raise RuntimeError("tesseract is not installed")
@@ -321,9 +344,10 @@ def gate(blocklist: dict[str, str]) -> tuple[list[str], dict[str, int]]:
     """Scan everything publishable. Returns (findings, counts of what was scanned)."""
     findings: set[str] = set()
     counts = {"files": 0, "ocr images": 0}
+    changed: dict[bytes, str] = {}
     try:
         files = publish_files()
-        findings |= scan_changes(blocklist)
+        findings |= scan_changes(blocklist, changed)
     except RuntimeError as exc:
         return [f"nothing scanned: {exc}"], counts
     for path in files:
@@ -334,7 +358,7 @@ def gate(blocklist: dict[str, str]) -> tuple[list[str], dict[str, int]]:
         else:
             hits |= scan_bytes(path.read_bytes(), blocklist, path.suffix)
         findings |= {f"{where}: {hit}" for hit in hits}
-    picture_findings, counts["ocr images"] = scan_pictures(files, blocklist)
+    picture_findings, counts["ocr images"] = scan_pictures(files, blocklist, changed)
     counts["files"] = len(files)
     return sorted(findings | picture_findings), counts
 
@@ -447,6 +471,12 @@ def self_test() -> None:
         "picture that cannot be read": lambda: write("docs/broken.gif", "GIF89a"),
     }
     original, which = REPO, shutil.which
+    # A git hook exports GIT_DIR and friends, which would override `git -C <temp repo>`.
+    inherited = {
+        name: os.environ.pop(name)
+        for name in _git("rev-parse", "--local-env-vars").decode().split()
+        if name in os.environ
+    }
     try:
         with tempfile.TemporaryDirectory(prefix="platform-demo-selftest-") as temp:
             fresh(temp, "clean")
@@ -466,6 +496,7 @@ def self_test() -> None:
                 shutil.which = which
     finally:
         REPO, shutil.which = original, which
+        os.environ.update(inherited)
     print(
         f"self-test passed: {len(planted)} planted patterns, {len(blocklist)} local identifiers, "
         f"binary files, {len(cases)} git and file cases, missing tools"
