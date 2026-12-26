@@ -766,6 +766,48 @@ def test_the_self_test_passes_with_short_values(repo, monkeypatch):
     leak_scan.self_test()
 
 
+# One value can be two identifiers, and the blocklist keeps one label for it.
+
+
+def test_the_self_test_passes_when_the_git_name_is_the_login_name(repo, monkeypatch):
+    monkeypatch.setenv("USER", "demoperson")
+    _git(repo, "config", "user.name", "demoperson")
+
+    leak_scan.self_test()
+
+
+def test_the_self_test_passes_for_a_clone_directly_under_home(repo, monkeypatch):
+    monkeypatch.setattr(leak_scan.Path, "home", classmethod(lambda cls: repo.parent))
+
+    leak_scan.self_test()
+
+
+def test_the_self_test_passes_when_an_env_value_is_the_login_name(repo, monkeypatch):
+    monkeypatch.setenv("USER", "demoperson")
+    _write(repo, ".env", "OWNER=demoperson\n")
+
+    leak_scan.self_test()
+
+
+@pytest.mark.parametrize("missing", ["login name", "home directory", "folder above"])
+def test_the_self_test_fails_when_an_identifier_is_not_looked_for(
+    repo, monkeypatch, missing
+):
+    monkeypatch.setenv("USER", "demoperson")
+    value = {
+        "login name": "demoperson",
+        "home directory": str(Path.home()),
+        "folder above": str(repo.parent),
+    }[missing]
+    whole = leak_scan.build_blocklist()
+    assert value in whole
+    del whole[value]
+    monkeypatch.setattr(leak_scan, "build_blocklist", lambda: whole)
+
+    with pytest.raises(AssertionError):
+        leak_scan.self_test()
+
+
 @pytest.mark.parametrize(
     "text",
     [

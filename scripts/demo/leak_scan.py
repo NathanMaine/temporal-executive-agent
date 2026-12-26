@@ -159,6 +159,15 @@ def find_ffmpeg() -> str | None:
     return imageio_ffmpeg.get_ffmpeg_exe()
 
 
+def _username() -> str:
+    return os.environ.get("USER") or os.environ.get("USERNAME") or getpass.getuser()
+
+
+def _long_enough(value: str, category: str) -> bool:
+    """Shorter values would be found in nearly any file."""
+    return len(value.strip()) >= (_SHORT if category == "path above repo" else 2)
+
+
 def build_blocklist() -> dict[str, str]:
     """Return {value: category} for this machine. Never write this to disk."""
     home = str(Path.home())
@@ -172,10 +181,7 @@ def build_blocklist() -> dict[str, str]:
             timeout=30,
         ).stdout.strip()
     found = [
-        (
-            "os username",
-            os.environ.get("USER") or os.environ.get("USERNAME") or getpass.getuser(),
-        ),
+        ("os username", _username()),
         ("home directory", home),
         ("hostname", socket.gethostname()),
         ("hostname", socket.gethostname().split(".")[0]),
@@ -219,7 +225,7 @@ def build_blocklist() -> dict[str, str]:
     return {
         value: category
         for category, value in found
-        if len(value.strip()) >= (_SHORT if category == "path above repo" else 2)
+        if _long_enough(value, category)
     }
 
 
@@ -702,10 +708,19 @@ def _chunk(kind: bytes, body: bytes) -> bytes:
 def self_test() -> None:
     global REPO
     blocklist = build_blocklist()
-    categories = set(blocklist.values())
-    assert {"os username", "home directory", "path above repo"} <= categories, (
-        categories
-    )
+    # Checked by value: one text can be two identifiers, such as a git name that is also the
+    # login name, and the blocklist keeps one label for it.
+    needed = [
+        ("os username", _username()),
+        ("home directory", str(Path.home())),
+        ("path above repo", str(REPO.parent)),
+    ]
+    missing = [
+        category
+        for category, value in needed
+        if _long_enough(value, category) and value not in blocklist
+    ]
+    assert not missing, missing  # labels only: the values are private
     for value, category in blocklist.items():
         # A setting is matched with its key as written.
         sample = value if category == _SETTING else value.upper()
