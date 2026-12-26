@@ -65,9 +65,12 @@ _UNPRINTABLE = re.compile("[\x00-\x08\x0e-\x1f\x7f\ufffd]")
 _INSTALLED = {".git", "node_modules", "site-packages", ".venv", "venv", ".tox", ".nox"}
 # `.env` files that hold placeholders by convention.
 _TEMPLATES = {".example", ".sample", ".template", ".dist"}
-# `.env` with no letter after it, and then more: a copy of an env file. The next letter or digit
-# starts what the copy is called, as `backup` does in `prod.env-backup`.
-_COPY = re.compile(r"\.env(?![a-z])[^a-z0-9]*")
+# Words that name a copy with nothing between them and `.env`, as in `prod.envbak`. Other letters
+# there spell something else, as in `main.environment` or `proxy.envoy`.
+_COPY_WORDS = "bak|bk|bck|bkp|bkup|backup|old|orig|original|sav|save|saved|copy|prev|new|tmp|temp"
+# `.env` and then more: a copy of an env file. What follows the match is what the copy is called,
+# as `backup` is in `prod.env-backup` and `prod.envbackup`.
+_COPY = re.compile(rf"\.env(?:(?=(?:{_COPY_WORDS})(?![a-z]))|(?![a-z])[^a-z0-9]*)")
 # One of these between dots, or as the last word, marks a copy as a template, as in
 # `app.env.example.bak` or `app.env-local-example`.
 _FILLED_LATER = {name.removeprefix(".") for name in _TEMPLATES} | set(
