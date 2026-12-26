@@ -57,6 +57,7 @@ def execute(
     expect: int = 0,
     contains: str = "",
     isolation: tuple[str, ...] = (),
+    timeout: int = 300,
 ) -> dict[str, Any]:
     """Run `python <args>` for real and fail the capture if it does not behave as scripted.
 
@@ -70,7 +71,7 @@ def execute(
         stderr=subprocess.STDOUT,
         text=True,
         encoding="utf-8",
-        timeout=300,
+        timeout=timeout,
     )
     output = result.stdout
     for local in (os.path.realpath(cwd), str(cwd), str(REPO)):
@@ -216,6 +217,8 @@ def storyboard(work: Path) -> list[dict[str, Any]]:
         REPO,
         contains=" passed",
         isolation=("-p", "no:cacheprovider", f"--basetemp={work / 'pytest'}"),
+        # The gate's tests start git often: minutes on a Mac, longer on a busy one.
+        timeout=1800,
     )
     tests["where"] = "/repo"  # the only step that runs outside the sandbox workspace
     produced = sorted(
