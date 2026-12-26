@@ -263,12 +263,12 @@ It reads `.env*` and `*.env` files in every folder except installed packages, an
 such as `prod.env.local` or `prod.env-backup`: any name where `.env` is followed by something
 other than a letter, or by a word for a copy such as `bak`, `old` or `orig`, as in `prod.envbak`.
 Where there is no dot before `env`, it reads a name only if `env` stands on its own and one of
-those words is the next ending, as in `prod-env.bak` or `env.backup`. It also reads one whose last
-ending says where an app runs, such as `prod-env.local` or `env.production`. It skips templates
-named like `example.env`, `app.sample.env` or `secrets.env.example`, and, below the top folder,
-`.env.example`, `.env.sample`, `.env.template` and `.env.dist`. Among copies it also skips other
-templates, such as `app.env.j2`, encrypted files, such as `prod.env.sops`, and names that end like
-source code, documentation or a web page or drawing, such as `next.env.d.ts` or
+those words is the next ending, as in `prod-env.bak` or `env.backup`. It also reads one whose
+endings all say where an app runs, such as `prod-env.local` or `env.development.local`. It skips
+templates named like `example.env`, `app.sample.env` or `secrets.env.example`, and, below the top
+folder, `.env.example`, `.env.sample`, `.env.template` and `.env.dist`. Among copies it also skips
+other templates, such as `app.env.j2`, encrypted files, such as `prod.env.sops`, and names that
+end like source code, documentation or a web page or drawing, such as `next.env.d.ts` or
 `setup.env-vars.svg`. From each file it takes `KEY=value` lines, so a value written as
 `KEY: value` is not read. An env file that you commit on purpose counts too, so a plain value in
 it, such as `production`, blocks that word. A value of four characters or more counts wherever it

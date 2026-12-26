@@ -76,11 +76,13 @@ _STAGE_WORDS = (
 # `.env` and then more: a copy of an env file. What follows the match is what the copy is called,
 # as `backup` is in `prod.env-backup` and `prod.envbackup`. Without the dot before it, `env` is in
 # too many names (`set-env.sh`), so the very next ending has to be one of the words. A word for
-# where an app runs also has to be the last ending, or have only a copy word after it.
+# where an app runs counts when every ending does, as in `env.development.local`, with or without
+# a copy word after them.
 _COPY = re.compile(
     rf"\.env(?:(?=(?:{_COPY_WORDS})(?![a-z]))|(?![a-z])[^a-z0-9]*)"
     rf"|(?<![a-z])env\.(?=(?:{_COPY_WORDS})(?![a-z])"  # `prod-env.bak`, `env.backup`
-    rf"|(?:{_STAGE_WORDS})(?![a-z])[^.]*(?:\.(?:{_COPY_WORDS})(?![a-z])|$))"
+    rf"|(?:{_STAGE_WORDS})(?![a-z])[^.]*(?:\.(?:{_STAGE_WORDS})(?![a-z])[^.]*)*"
+    rf"(?:\.(?:{_COPY_WORDS})(?![a-z])|$))"
 )
 # One of these between dots, or as the last word, marks a copy as a template, as in
 # `app.env.example.bak` or `app.env-local-example`.

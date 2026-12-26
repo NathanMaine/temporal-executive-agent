@@ -908,6 +908,9 @@ def test_a_file_that_is_not_the_projects_env_file_is_not_read(repo, name):
         "PROD-ENV.LOCAL~",
         "prod-env.local.bak",
         "prod-env.qa-2026",
+        "env.development.local",
+        "prod-env.dev.local",
+        "env.test.local.bak",
         "prod.envold",
         "prod.envorig",
         "prod.envbk",
@@ -981,6 +984,8 @@ def test_a_short_value_in_a_file_named_prod_env_local_is_read(repo):
         "env.devcontainer",
         "virtualenv.local",
         "prod-env.local.example",
+        "env.dev.local.sh",
+        "env.eu.local",  # every ending has to say where it runs
         "proxy.envoy",
         "red.envelope",
         "app.envnewrelic",  # `new` is only the start of a longer word
