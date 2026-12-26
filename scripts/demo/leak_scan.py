@@ -68,12 +68,21 @@ _TEMPLATES = {".example", ".sample", ".template", ".dist"}
 # Words that name a copy with nothing between them and `.env`, as in `prod.envbak`. Other letters
 # there spell something else, as in `main.environment` or `proxy.envoy`.
 _COPY_WORDS = "bak|bk|bck|bkp|bkup|backup|old|orig|original|sav|save|saved|copy|prev|new|tmp|temp"
+# Words for where an app runs, as in `prod-env.local` or `env.production`.
+_STAGE_WORDS = (
+    "local|dev|development|prod|production|stage|staging|test|testing|qa|uat|ci|"
+    "preview|sandbox|demo|live"
+)
 # `.env` and then more: a copy of an env file. What follows the match is what the copy is called,
 # as `backup` is in `prod.env-backup` and `prod.envbackup`. Without the dot before it, `env` is in
-# too many names (`set-env.sh`), so only one of the words as the very next ending counts.
+# too many names (`set-env.sh`), so the very next ending has to be one of the words. A word for
+# where an app runs counts when every ending does, as in `env.development.local`, with or without
+# a copy word after them.
 _COPY = re.compile(
     rf"\.env(?:(?=(?:{_COPY_WORDS})(?![a-z]))|(?![a-z])[^a-z0-9]*)"
-    rf"|(?<![a-z])env\.(?=(?:{_COPY_WORDS})(?![a-z]))"  # `prod-env.bak`, `env.backup`
+    rf"|(?<![a-z])env\.(?=(?:{_COPY_WORDS})(?![a-z])"  # `prod-env.bak`, `env.backup`
+    rf"|(?:{_STAGE_WORDS})(?![a-z])[^.]*(?:\.(?:{_STAGE_WORDS})(?![a-z])[^.]*)*"
+    rf"(?:\.(?:{_COPY_WORDS})(?![a-z])|$))"
 )
 # One of these between dots, or as the last word, marks a copy as a template, as in
 # `app.env.example.bak` or `app.env-local-example`.
