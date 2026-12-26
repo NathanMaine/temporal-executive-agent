@@ -718,7 +718,9 @@ def self_test() -> None:
     missing = [
         category
         for category, value in needed
-        if _long_enough(value, category) and value not in blocklist
+        # Its own limits, so that a fault in `_long_enough` cannot excuse itself.
+        if len(value) >= (4 if category == "path above repo" else 2)
+        and value not in blocklist
     ]
     assert not missing, missing  # labels only: the values are private
     for value, category in blocklist.items():

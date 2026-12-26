@@ -789,6 +789,15 @@ def test_the_self_test_passes_when_an_env_value_is_the_login_name(repo, monkeypa
     leak_scan.self_test()
 
 
+def test_the_self_test_fails_when_the_length_filter_drops_identifiers(
+    repo, monkeypatch
+):
+    monkeypatch.setattr(leak_scan, "_long_enough", lambda value, category: False)
+
+    with pytest.raises(AssertionError):
+        leak_scan.self_test()
+
+
 @pytest.mark.parametrize("missing", ["login name", "home directory", "folder above"])
 def test_the_self_test_fails_when_an_identifier_is_not_looked_for(
     repo, monkeypatch, missing
