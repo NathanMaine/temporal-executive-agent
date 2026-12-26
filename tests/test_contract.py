@@ -67,6 +67,24 @@ def test_clean_input_orders_by_dependencies_then_due_date_without_warnings(
     assert capsys.readouterr().err == ""
 
 
+def test_ready_tasks_with_the_same_due_date_are_ordered_by_title(tmp_path):
+    state, _ = _plan(
+        tmp_path,
+        [
+            _task("first-in-file", title="Beta", due_date="2025-01-05"),
+            _task("second-in-file", title="Alpha", due_date="2025-01-05"),
+        ],
+    )
+    assert _ids(state) == ["second-in-file", "first-in-file"]
+
+
+def test_a_ready_task_with_no_due_date_goes_ahead_of_dated_ones(tmp_path):
+    state, _ = _plan(
+        tmp_path, [_task("dated", due_date="2025-01-05"), _task("undated")]
+    )
+    assert _ids(state) == ["undated", "dated"]
+
+
 def test_cycle_is_reported_in_state_plan_and_stderr(tmp_path, capsys):
     state, plan = _plan(tmp_path, [_task("a", "b"), _task("b", "a")])
     assert sorted(_ids(state)) == ["a", "b"]
