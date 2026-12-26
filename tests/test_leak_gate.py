@@ -895,6 +895,12 @@ def test_a_file_that_is_not_the_projects_env_file_is_not_read(repo, name):
         "#prod.env#",  # an editor's autosave
         "services/api/db.env-bak~",
         "prod.envbak",
+        "prod-env.bak",
+        "prod_env.old",
+        "env.backup",
+        "services/api/db-env.orig",
+        "PROD-ENV.BAK2",
+        "prod-env.backup-20261119~",
         "prod.envold",
         "prod.envorig",
         "prod.envbk",
@@ -951,6 +957,15 @@ def test_a_short_value_in_a_file_named_prod_env_local_is_read(repo):
         "prod.env-backup.enc",
         "main.environment.md",
         "settings.environment",
+        "virtualenv.bak",  # `env` is only the end of a longer word
+        "set-env.sh",
+        "set-env-new.sh",  # without `.env`, only the ending names a copy
+        "env.py.orig",
+        "vite-env.d.ts",
+        "conda-env.yaml",
+        "prod-env.bakery",
+        "prod-env.bak.example",
+        "env.old.ts",
         "proxy.envoy",
         "red.envelope",
         "app.envnewrelic",  # `new` is only the start of a longer word
