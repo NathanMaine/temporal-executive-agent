@@ -65,13 +65,18 @@ _UNPRINTABLE = re.compile("[\x00-\x08\x0e-\x1f\x7f\ufffd]")
 _INSTALLED = {".git", "node_modules", "site-packages", ".venv", "venv", ".tox", ".nox"}
 # `.env` files that hold placeholders by convention.
 _TEMPLATES = {".example", ".sample", ".template", ".dist"}
-# Any of these after `.env.` marks a template, as in `app.env.j2` or `app.env.example.bak`.
+# `.env` with no letter after it, and then more: a copy of an env file. The next letter or digit
+# starts what the copy is called, as `backup` does in `prod.env-backup`.
+_COPY = re.compile(r"\.env(?![a-z])[^a-z0-9]*")
+# One of these between dots, or as the last word, marks a copy as a template, as in
+# `app.env.example.bak` or `app.env-local-example`.
 _FILLED_LATER = {name.removeprefix(".") for name in _TEMPLATES} | set(
     "j2 jinja jinja2 tmpl tpl tftpl erb ctmpl".split()
 )
-# A name with `.env.` that ends in one of these is source, documentation or encrypted.
+# A copy's name that ends in one of these is source, documentation or encrypted.
 _NOT_COPIES = set(
-    "js jsx mjs cjs ts tsx mts cts map py pyi md mdx rst enc encrypted sops gpg asc age".split()
+    "js jsx mjs cjs ts tsx mts cts map py pyi go rs rb java kt php cs swift vue svelte "
+    "svg html md mdx rst enc encrypted sops gpg asc age".split()
 )
 _IMAGES = {".png", ".jpg", ".jpeg", ".webp"}
 _MOVING = {".gif", ".mp4", ".webm"}
@@ -230,7 +235,7 @@ def _unlisted(error: OSError) -> None:
 
 
 def _is_env_file(name: str, top: bool) -> bool:
-    """`.env*`, `*.env` and `*.env.*`, less templates and what only sounds like one."""
+    """`.env*`, `*.env` and copies of them, less templates and what only sounds like one."""
     name = name.lower().rstrip("~")  # `PROD.ENV` and a backup `prod.env~` hold secrets too
     if name.startswith(".env"):
         # A top folder's `.env.example` is read all the same, as it always has been.
@@ -238,10 +243,14 @@ def _is_env_file(name: str, top: bool) -> bool:
     if name.endswith(".env"):
         kind = re.split(r"[._-]", name.removesuffix(".env"))[-1]
         return f".{kind}" not in _TEMPLATES  # `example.env`, `app.sample.env`
-    # `prod.env.local`, `config.env.bak-2026`: a copy can have any ending.
-    _, found, rest = name.partition(".env.")
-    parts = rest.split(".")
-    return bool(found) and _FILLED_LATER.isdisjoint(parts) and parts[-1] not in _NOT_COPIES
+    # `prod.env.local`, `prod.env-backup`, `prod.env copy`: a copy can have any ending.
+    copy = _COPY.search(name)
+    if not copy:  # `main.environment.md` is something else
+        return False
+    called = name[copy.end() :]
+    parts = called.split(".")
+    marks = parts + re.findall(r"[a-z0-9]+", called)[-1:]
+    return _FILLED_LATER.isdisjoint(marks) and parts[-1] not in _NOT_COPIES
 
 
 def _env_files() -> list[Path]:
