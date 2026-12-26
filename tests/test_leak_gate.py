@@ -894,6 +894,14 @@ def test_a_file_that_is_not_the_projects_env_file_is_not_read(repo, name):
         "prod.env2",
         "#prod.env#",  # an editor's autosave
         "services/api/db.env-bak~",
+        "prod.envbak",
+        "prod.envold",
+        "prod.envorig",
+        "prod.envbk",
+        "prod.envsaved",
+        "prod.envcopy",
+        "prod.envbackup-20261119",
+        "PROD.ENVBAK2",
         "load.env-prod.sh",
         "prod.env-before-template-change",  # only the last word names a template
     ],
@@ -939,6 +947,11 @@ def test_a_short_value_in_a_file_named_prod_env_local_is_read(repo):
         "prod.env-backup.enc",
         "main.environment.md",
         "settings.environment",
+        "proxy.envoy",
+        "red.envelope",
+        "app.envnewrelic",  # `new` is only the start of a longer word
+        "app.envbak.example",
+        "config.envold.ts",
         "node_modules/pkg/prod.env-backup",
         "app.env-local-example",
         "app.env (example)",
