@@ -898,6 +898,10 @@ def test_a_file_that_is_not_the_projects_env_file_is_not_read(repo, name):
         "prod.envold",
         "prod.envorig",
         "prod.envbk",
+        "prod.envbkp",
+        "prod.envbkup",
+        "prod.envsav",
+        "prod.envtemp",
         "prod.envsaved",
         "prod.envcopy",
         "prod.envbackup-20261119",
@@ -950,6 +954,7 @@ def test_a_short_value_in_a_file_named_prod_env_local_is_read(repo):
         "proxy.envoy",
         "red.envelope",
         "app.envnewrelic",  # `new` is only the start of a longer word
+        "app.envtemplate",
         "app.envbak.example",
         "config.envold.ts",
         "node_modules/pkg/prod.env-backup",

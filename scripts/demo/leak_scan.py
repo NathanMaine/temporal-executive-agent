@@ -67,7 +67,7 @@ _INSTALLED = {".git", "node_modules", "site-packages", ".venv", "venv", ".tox", 
 _TEMPLATES = {".example", ".sample", ".template", ".dist"}
 # Words that name a copy with nothing between them and `.env`, as in `prod.envbak`. Other letters
 # there spell something else, as in `main.environment` or `proxy.envoy`.
-_COPY_WORDS = "bak|bk|bck|backup|old|orig|original|save|saved|copy|prev|new|tmp"
+_COPY_WORDS = "bak|bk|bck|bkp|bkup|backup|old|orig|original|sav|save|saved|copy|prev|new|tmp|temp"
 # `.env` and then more: a copy of an env file. What follows the match is what the copy is called,
 # as `backup` is in `prod.env-backup` and `prod.envbackup`.
 _COPY = re.compile(rf"\.env(?:(?=(?:{_COPY_WORDS})(?![a-z]))|(?![a-z])[^a-z0-9]*)")
