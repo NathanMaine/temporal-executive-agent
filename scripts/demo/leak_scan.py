@@ -292,7 +292,7 @@ def _env_files() -> list[Path]:
     return sorted(found)
 
 
-def _found(value: str, category: str, text: str, lowered: str) -> bool:
+def _found(value: str, category: str, text: str, folded: str) -> bool:
     if category == _SETTING:
         key, _, short = value.partition("=")
         if key not in text:  # the key keeps its case: `PIN` is not every variable `pin`
@@ -302,17 +302,17 @@ def _found(value: str, category: str, text: str, lowered: str) -> bool:
         pattern = rf"(?<!\w){re.escape(key)}{_ASSIGNED}(?i:{re.escape(short)}){end}"
         return re.search(pattern, text) is not None
     if len(value) >= _SHORT:
-        return value.lower() in lowered
-    word = rf"(?<![^\W_]){re.escape(value.lower())}(?![^\W_])"  # `_` ends a word too
-    return re.search(word, lowered) is not None
+        return value.casefold() in folded  # not lower(): `SS` has to match `ß`
+    word = rf"(?<![^\W_]){re.escape(value.casefold())}(?![^\W_])"  # `_` ends a word too
+    return re.search(word, folded) is not None
 
 
 def _identifiers(text: str, blocklist: dict[str, str]) -> set[str]:
-    lowered = text.lower()
+    folded = text.casefold()
     return {
         category
         for value, category in blocklist.items()
-        if _found(value, category, text, lowered)
+        if _found(value, category, text, folded)
     }
 
 
@@ -724,8 +724,11 @@ def self_test() -> None:
     ]
     assert not missing, missing  # labels only: the values are private
     for value, category in blocklist.items():
-        # A setting is matched with its key as written.
-        sample = value if category == _SETTING else value.upper()
+        sample = value.upper()
+        # A setting is matched with its key as written. A dotless `ı` upper-cases to `I`, which
+        # is another letter, so there is no upper-cased copy to look for.
+        if category == _SETTING or sample.casefold() != value.casefold():
+            sample = value
         assert category in scan_text(f"before {sample} after", blocklist), category
 
     home = "/Users/" + "somebody"
