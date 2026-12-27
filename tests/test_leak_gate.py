@@ -789,6 +789,31 @@ def test_the_self_test_passes_when_an_env_value_is_the_login_name(repo, monkeypa
     leak_scan.self_test()
 
 
+# Some letters come back different from upper case: `µ`, `ß`, and the dotless `ı`.
+
+
+@pytest.mark.parametrize("value", ["unit-µs-long", "Straße-1234", "kapı-lock-77"])
+def test_the_self_test_passes_with_a_value_that_changes_in_upper_case(repo, value):
+    _write(repo, ".env", f"NOTE={value}\n")
+
+    leak_scan.self_test()
+
+
+def test_the_self_test_passes_with_such_a_git_name(repo):
+    _git(repo, "config", "user.name", "Demo Strauß")
+
+    leak_scan.self_test()
+
+
+@pytest.mark.parametrize("value", ["unit-µs-long", "Straße-1234"])
+def test_an_upper_cased_copy_of_such_a_value_is_found(repo, value):
+    _write(repo, ".env", f"NOTE={value}\n")
+
+    blocklist = leak_scan.build_blocklist()
+
+    assert ".env value" in leak_scan.scan_text(value.upper(), blocklist)
+
+
 def test_the_self_test_fails_when_the_length_filter_drops_identifiers(
     repo, monkeypatch
 ):
