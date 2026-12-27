@@ -93,7 +93,7 @@ No failing tests.
 
 ### Risks (open findings, details in [AUDIT_AND_PLAN.md](AUDIT_AND_PLAN.md))
 
-- Every commit carries a personal email address, public on `github`. The owner was told, then asked for both remotes to be updated.
+- The 91 commits up to `d2837c7` carry a personal email address, public on `github`. Later commits use a GitHub no-reply address. The owner was told, then asked for both remotes to be updated.
 - F39: a custom merge driver can hide text from the gate, and the scan runs the driver.
 - F41: only the LFS pointer is scanned.
 - F34, F36: fixed in the hook only; a manual run still has them.
