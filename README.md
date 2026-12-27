@@ -291,7 +291,8 @@ The capture runs the whole test suite as one of its steps, and overwrites the fi
 ## Leak gate
 
 Before publishing new captures, run the leak gate. It needs `git` 2.36 or newer, `tesseract` and
-`ffmpeg`. It checks the README, `docs/`, `scripts/demo/`, untracked files, and staged, modified
+`ffmpeg`. It checks the README, `docs/`, `scripts/demo/`, untracked files that git does not
+ignore, and staged, modified
 and unpushed changes for your username, home path, hostname, git identity, the names of the
 folders above the clone, `.env` values, common secret formats, private IP addresses and
 non-example email addresses. It reads images, and one frame per second of each GIF and video,
@@ -301,7 +302,7 @@ secret.
 ```mermaid
 flowchart LR
     subgraph manual["Manual run"]
-        tree["README.md, docs/, scripts/demo/, untracked files"]
+        tree["README.md, docs/, scripts/demo/, untracked files not ignored"]
         changes["Staged, modified and unpushed changes"]
     end
     subgraph hook["pre-push hook"]

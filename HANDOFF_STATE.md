@@ -4,7 +4,7 @@ Read this first, then [README.md](README.md). Nothing is half-built.
 
 ## 1. Snapshot Metadata
 
-- **Timestamp (UTC) & Branch:** 2026-12-27T17:33:44Z, `main`.
+- **Timestamp (UTC) & Branch:** 2026-12-27T18:10:12Z, `main`. Work stopped for the day.
 - **HEAD Commit SHA & Summary:** code baseline is `cab0c7e281e523a5523f282e3691d6b9f617e07d`, merge of pull request #20 (leak gate compares with `casefold`). On top of it sit documentation and ignore-rule commits only.
 - **Working Tree Status:** Clean once the commit that carries this file is made.
 
@@ -13,7 +13,7 @@ Read this first, then [README.md](README.md). Nothing is half-built.
 | Remote | What it is | State |
 | --- | --- | --- |
 | `origin` | Private Forgejo server. **Source of truth.** `main` tracks it and `remote.pushDefault` is `origin`. | Has this commit |
-| `github` | Public GitHub copy. Optional, downstream only. | At `d2837c7`, behind `origin` until the owner asks for a push |
+| `github` | Public GitHub copy. Optional, downstream only. | Level with `origin` as of this commit |
 
 No stashes. Branch `audit/casefold` is deleted. Pull requests #1 to #20 are on `github`; `origin` holds only `main`.
 
@@ -27,7 +27,7 @@ No stashes. Branch `audit/casefold` is deleted. Pull requests #1 to #20 are on `
 - **Demo capture** (`scripts/demo/run_demo_capture.py`): test step timeout is 1800 s (F59). Not re-run in this pause.
 - **Ordering tests** (F60): title tie-break and undated-first are covered.
 - **Remote move:** `origin` is now the private server, verified level with local `main`.
-- **History audit** of what `github` serves (all refs, at `d2837c7`): no tokens, keys, private IPs or home paths in any file version, commit message, pull request text or picture. One finding, listed in section 4.
+- **History audit** (all file versions, commit messages and pictures on `origin`, plus pull request text on `github`), re-run before this commit went to `github`: no tokens, keys, private IPs or home paths. The one finding is the commit author address, in section 4.
 
 All tests above: `python3 -m pytest -q`, 405 passed.
 
@@ -71,7 +71,8 @@ Run on `cab0c7e`, before the documentation and ignore-rule commits.
 | `make test` on a fresh clone | `405 passed, 96 warnings in 266.19s`, exit 0 |
 | `make run`, README quickstart, on the same clone | both exit 0; sample order `task-2`, `task-1`, `task-3`; a duplicate id exits 1 and writes nothing |
 | CI on `github` `main` at `d2837c7` | success, `405 passed` (ubuntu, Python 3.11) |
-| CI on `origin` at `d2837c7` | **not run**: one job `test` (`ubuntu-latest`) is `waiting` |
+| `python3 -m pytest -q` with the new ignore rules | `405 passed in 263.89s`, exit 0 |
+| CI on `origin` | **not run**: the job `test` (`ubuntu-latest`) stays `waiting`, no runner |
 
 pytest may print `PytestWarning: (rm_rf)` about an old `garbage-*` folder in the system temp directory. No file in this repo creates it.
 
@@ -88,11 +89,11 @@ No failing tests.
 
 ### Blockers
 
-- CI does not run on `origin`. No runner has picked the queued job up. Whether any runner is registered is unknown.
-- Pushing to `github` waits on the owner: every commit carries a personal email address, already public there, and the owner has not said whether that is acceptable.
+- CI does not run on `origin`: no runner picks its jobs up. The owner will set one up later and asked to be reminded. It does not block Task #1.
 
 ### Risks (open findings, details in [AUDIT_AND_PLAN.md](AUDIT_AND_PLAN.md))
 
+- Every commit carries a personal email address, public on `github`. The owner was told, then asked for both remotes to be updated.
 - F39: a custom merge driver can hide text from the gate, and the scan runs the driver.
 - F41: only the LFS pointer is scanned.
 - F34, F36: fixed in the hook only; a manual run still has them.
@@ -103,6 +104,7 @@ No failing tests.
 
 - **Never commit to `main`, push, open or merge a pull request, or delete a branch without the owner asking for that action.** Earlier approval does not carry over.
 - **Order of pushes:** `origin` first, always. `github` only when asked, only for a commit already on `origin`, and only after a full-history audit for secrets, private addresses, paths and personal data finds nothing. Never pull from `github` into local or `origin`.
+- Do not use the merge button on `github`: the merge commit would exist there before `origin` has it. Merge locally, then push in the order above.
 - The manual gate run counts commits as unpushed against `origin`, so it does not rescan commits that `github` lacks. The hook does when you push to `github`; it is not the full-history audit.
 - **The gate flags both remote URLs and the owner's handle** (they contain a local identifier). Keep them, and any private server address, out of tracked and untracked files and commit messages. Write `origin` and `github`.
 - The gate reads every untracked file that is not ignored. A stray file can fail it. Ignored files are skipped, except env files and anything in `docs/` or `scripts/demo/`.
@@ -123,18 +125,16 @@ No failing tests.
 
 ### P0
 
-- [ ] **Task #1: CI runs on `origin` and enforces lint, types and Python 3.10 to 3.13 (F11).**
-  - **Goal:** every push to `origin` runs `ruff check .`, `mypy src` and `pytest -q` on Python 3.10, 3.11, 3.12 and 3.13.
-  - **Step 1, needs the owner:** check in the `origin` web settings that a runner with the label `ubuntu-latest` is registered and online. Without one, nothing below can be verified there.
-  - **Step 2:** work on a branch `audit/ci-matrix`.
+- [ ] **Task #1: CI enforces lint, types and Python 3.10 to 3.13 (F11).**
+  - **Goal:** every push runs `ruff check .`, `mypy src` and `pytest -q` on Python 3.10, 3.11, 3.12 and 3.13.
+  - **Before starting:** work on a branch `audit/ci-matrix`.
   - **Files to Edit:** `.github/workflows/ci.yml`, which `origin` also reads (matrix with `fail-fast: false`; install `ruff==0.15.2 mypy==1.20.1` in the workflow step, not in `pyproject.toml`). Then `README.md` (Status "CI" row, Quickstart Python sentence, Development "CI runs `pytest` only"), `AUDIT_AND_PLAN.md` (F11 row), this file.
-  - **Acceptance Criteria / Verification Command:** locally `ruff check . && mypy src && python3 -m pytest -q` exits 0. After the owner approves a push to `origin`, the branch's run on its Actions page shows four passing jobs.
-  - **Unknown:** whether `actions/setup-python@v5` works on the `origin` runner.
+  - **Acceptance Criteria / Verification Command:** locally `ruff check . && mypy src && python3 -m pytest -q` exits 0. After the owner approves pushing the branch to `origin` and then `github`, `gh run list --branch audit/ci-matrix` shows success and the run has four passing jobs.
   - **If 3.10 fails:** report it. Fixing the code or raising `requires-python` is the owner's choice.
 
 ### P1
 
-- [ ] Owner decision: is the email address on the commits acceptable to leave public? Only then push `main` to `github`.
+- [ ] CI runner for `origin`, when the owner raises it. Register it to this repo only: account-wide, it would run other repos' waiting jobs. The owner chooses the host. Unknown: whether `actions/setup-python@v5` works on it.
 - [ ] F39: stop configured merge drivers running during the scan. `scripts/demo/leak_scan.py` (`_changes`, `_commit_diff`), test in `tests/test_leak_gate.py`.
 - [ ] F41: report an added LFS pointer as unread. `scan_changes`.
 - [ ] Move `actions/checkout` and `actions/setup-python` off Node.js 20 (check their current releases).
@@ -159,8 +159,8 @@ You are resuming paused work in this repository. Do not rely on earlier conversa
    python3 -m pytest -q
    ruff check .
    mypy src
-3. Start Task #1 in section 5 immediately: first ask me to check that the origin server has a
-   CI runner, and meanwhile prepare the Python 3.10 to 3.13 matrix on a local branch.
+3. Remind me in one line that origin has no CI runner yet. Then start Task #1 in section 5
+   immediately: make CI run ruff, mypy src and pytest on Python 3.10 to 3.13.
 
 Rules: origin is the source of truth and github is a downstream mirror. Do not commit to main,
 push, open or merge a pull request, or delete a branch unless I ask for that action. Read
