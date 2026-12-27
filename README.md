@@ -28,12 +28,26 @@ Reliability and validation fixes from the recent hardening passes:
 The leak gate can now run as a git `pre-push` hook, which checks what each push sends. The
 unused Spec Kit templates and scripts were removed.
 
-Fixes to the demo's leak gate (`scripts/demo/leak_scan.py`) in the latest pass:
+Fixes to the demo's leak gate (`scripts/demo/leak_scan.py`):
 
 - Text typed into an unpushed merge or conflict resolution is now scanned.
 - Forced git colors no longer make staged or uncommitted changes look empty.
 - Replaced and staged versions of a picture are now read with OCR.
 - `--self-test` run from a git hook no longer touches the real repository.
+- Env files are read under many more names, such as `prod.env.local` and `prod.env-backup`.
+- Values of two or three characters are matched next to their key.
+- `µ` and `ß` are matched regardless of case.
+- `--self-test` no longer fails when two identifiers are the same text.
+
+## Status
+
+| Surface | State |
+| --- | --- |
+| `tea plan` | Works |
+| Replanning, plan deltas, run history, querying | [NOT BUILT], see [PLAN.md](PLAN.md) |
+| Leak gate | [PARTIAL]: open gaps are listed in [AUDIT_AND_PLAN.md](AUDIT_AND_PLAN.md) |
+| CI | [PARTIAL]: `pytest` on Python 3.11 only |
+| Demo media in `docs/demo/` | Recorded at commit `40660a0`, when the suite had 102 tests |
 
 | Cycles and unknown dependencies | Input warnings and rejected runs |
 | --- | --- |
@@ -183,13 +197,14 @@ says why. Neither writes a file.
 
 ### 7. Verification
 
-The test suite runs inside the walkthrough, followed by the files the walkthrough wrote.
+The test suite runs inside the walkthrough, followed by the files the walkthrough wrote. The
+test count in this picture is from the recording, not from the current suite.
 
 ![pytest result and the generated files](docs/demo/screenshots/07-verification.png)
 
 ## Quickstart
 
-Requires Python 3.10 or newer.
+Requires Python 3.10 or newer. CI runs 3.11. Version 3.10 is not tested.
 
 ```bash
 python3 -m venv .venv
@@ -198,12 +213,28 @@ pip install -e .
 python -m tea.cli plan --tasks tasks/sample.json --out out
 ```
 
-`make test` and `make run` do the setup and run the tests or the sample plan.
+`make test` and `make run` do the setup and run the tests or the sample plan. The install also
+adds a `tea` command.
+
+## Development
+
+```bash
+make test          # creates .venv, installs .[dev], runs pytest
+ruff check .       # lint; ruff is not in the dev extra
+mypy src           # type check; mypy is not in the dev extra
+```
+
+The leak gate's tests start git often, so the suite can take several minutes on macOS. They need
+`git` but not `tesseract` or `ffmpeg`. CI runs `pytest` only. `ruff format` is not enforced.
 
 ## Configuration
 
-`tea plan` takes `--tasks <file>` (required) and `--out <directory>` (default `out`). There are
+`tea plan` takes `--tasks <file>` (required) and `--out <directory>` (default `out`). It reads
 no configuration files or environment variables.
+
+The demo scripts need no variables of their own. The leak gate reads `USER` or `USERNAME` to
+learn the login name. The capture script passes only `PATH`, `SYSTEMROOT`, `TEMP`, `TMP` and
+`TMPDIR` from your shell to the commands it records.
 
 ### Task file
 
@@ -211,8 +242,8 @@ A UTF-8 JSON array of objects. Every field is optional.
 
 | Field | Format |
 | --- | --- |
-| `id` | String or integer, unique. Generated as `task-N` if omitted. |
-| `title` | String (numbers are converted). |
+| `id` | Non-empty string or integer, unique. Generated as `task-N` if omitted. |
+| `title` | String (numbers are converted). `Untitled task` if omitted. |
 | `due_date` | `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS[.fff]][Z]`. A space may replace `T`. Numeric offsets such as `+02:00` are rejected. |
 | `dependencies` | List of task ids that must come first. |
 
@@ -234,8 +265,9 @@ Each run overwrites both files. A run whose task file is one of them is refused.
 ### Ordering
 
 - A task comes after the tasks it depends on.
-- Among tasks that are ready, the earlier due date goes first. Tasks with identically written
-  due dates are ordered by title (`09:00` sorts before `09:00:00`).
+- Among tasks that are ready, the earlier due date goes first. Tasks with the same due date, or
+  with none, are ordered by title. A space, a `T` or a trailing `Z` makes no difference, but
+  `09:00` sorts before `09:00:00`.
 - A ready task with no due date goes ahead of ready tasks that have one.
 - A task does not take on the urgency of the tasks it blocks.
 
@@ -253,12 +285,44 @@ python -m playwright install chromium
 python scripts/demo/run_demo_capture.py
 ```
 
+The capture runs the whole test suite as one of its steps, and overwrites the files under
+`docs/demo/`.
+
+## Leak gate
+
 Before publishing new captures, run the leak gate. It needs `git` 2.36 or newer, `tesseract` and
 `ffmpeg`. It checks the README, `docs/`, `scripts/demo/`, untracked files, and staged, modified
-and unpushed changes for your username, home path, hostname, git identity, `.env` values, common
-secret formats, private IP addresses and non-example email addresses. It reads images, and one
-frame per second of each GIF and video, with OCR. A file it cannot read counts as a finding.
-Pattern matching cannot catch every kind of secret.
+and unpushed changes for your username, home path, hostname, git identity, the names of the
+folders above the clone, `.env` values, common secret formats, private IP addresses and
+non-example email addresses. It reads images, and one frame per second of each GIF and video,
+with OCR. A file it cannot read counts as a finding. Pattern matching cannot catch every kind of
+secret.
+
+```mermaid
+flowchart LR
+    subgraph manual["Manual run"]
+        tree["README.md, docs/, scripts/demo/, untracked files"]
+        changes["Staged, modified and unpushed changes"]
+    end
+    subgraph hook["pre-push hook"]
+        pushed["What this push adds"]
+    end
+    rules["Patterns, plus identifiers and env values held in memory"]
+    scan["Match text, bytes and OCR output"]
+    tree --> scan
+    changes --> scan
+    pushed --> scan
+    rules --> scan
+    scan -->|"nothing found"| passed["exit 0"]
+    scan -->|"found or unreadable"| failed["exit 1, the hook stops the push"]
+```
+
+An identifier or env value of four characters or more is matched regardless of case, even inside
+a longer word, so a repository URL or account name that contains your username is a finding.
+`ß` and `ss` count as the same text. Two gaps: an
+upper-cased copy of a value with a dotless `ı` is not found, and neither is a value with an
+accented capital inside a `.jpg`.
+
 It reads `.env*` and `*.env` files in every folder except installed packages, and copies of them,
 such as `prod.env.local` or `prod.env-backup`: any name where `.env` is followed by something
 other than a letter, or by a word for a copy such as `bak`, `old` or `orig`, as in `prod.envbak`.
@@ -303,11 +367,25 @@ stops the push if the gate cannot run, for example on an old checkout that lacks
 existing hook, and LFS content is not read. It runs the script in the checked-out tree, so do
 not push while code you have not reviewed is checked out.
 
+## Repository map
+
+| Path | What it holds |
+| --- | --- |
+| [src/tea/](src/tea/) | The planner: `cli.py`, `loader.py`, `planner.py` |
+| [tests/](tests/) | Planner tests (`test_contract.py`, `test_tea_cli.py`), gate tests (`test_leak_gate.py`, `test_pre_push.py`) |
+| [scripts/demo/](scripts/demo/) | Leak gate, demo capture, synthetic fixtures, HTML harness |
+| [docs/demo/](docs/demo/) | Recorded screenshots, GIFs and video |
+| [tasks/sample.json](tasks/sample.json) | Sample input used by `make run` |
+| [.github/workflows/ci.yml](.github/workflows/ci.yml) | CI |
+| [AUDIT_AND_PLAN.md](AUDIT_AND_PLAN.md) | Findings, open decisions, residual risk |
+| [HANDOFF_STATE.md](HANDOFF_STATE.md) | Where work stopped and what comes next |
+
 ## Limits and not implemented
 
 - Ordering time grows roughly with the square of the task count, so very large files are slow.
 - Deadlines are not inherited: a task that blocks an urgent one is not moved up for that reason.
 - Due dates take no time zone beyond a trailing `Z`.
+- Windows is not tested.
 - Replanning, plan deltas, run history and querying are listed in [PLAN.md](PLAN.md) but not
   built. Tasks have no completion status.
 

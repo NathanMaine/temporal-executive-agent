@@ -8,7 +8,7 @@ Earlier passes, with their full records:
 - Second (PR #3, `git show 816e556:AUDIT_AND_PLAN.md`): F8, F17, F9, unknown fields dropped, input overwritten, forged plan lines.
 - Third (PR #4, `git show 01da092:AUDIT_AND_PLAN.md`): F27, F28, F19, ids missing from `plan.md`, warnings naming the wrong task, repeated keys.
 
-F49-F51 and the hook changes to F34, F36 and F42 came from a later audit and are marked below.
+F49-F51 and the hook changes to F34, F36 and F42 came from a later audit and are marked below. F52-F61 were added by later single fixes (pull requests #12-#20). Sections 1 to 7 hold the current finding statuses; the health table in section 6 is from the fourth pass. Current baseline: [HANDOFF_STATE.md](HANDOFF_STATE.md).
 
 Finding IDs continue from them. This pass covers `scripts/demo/`, merged after the third pass. No new finding in `src/tea/`.
 
@@ -123,7 +123,7 @@ A second review of the merge scan found F38-F43 and no P1. All six were reproduc
 
 ## 5. Deferred Backlog and Open Product Questions
 
-Deferred: F10-F16, F20-F26, F29, F34-F37, F39, F41, F43, F47, F48. F34 and F36 remain only in a manual run.
+Deferred: F10-F16, F20-F26, F29, F34, F36, F37, F39, F41, F43, F47, F48. F34 and F36 remain only in a manual run.
 
 - **OD-1: replanning and deltas (F6).** Define what a delta contains, where history lives and how completion is expressed.
 - **OD-2: ordering policy (F7).** Recommendation: a task's effective due date is the earliest among its own and those of everything it blocks; tasks with none go last.
@@ -132,6 +132,8 @@ Deferred: F10-F16, F20-F26, F29, F34-F37, F39, F41, F43, F47, F48. F34 and F36 r
 - **OD-6: date-only deadlines (F18).** Start or end of that day?
 
 ## 6. Final Health vs Baseline
+
+Fourth-pass numbers. The suite has grown since; see [HANDOFF_STATE.md](HANDOFF_STATE.md).
 
 | Command | Baseline `01da092` | Final |
 | --- | --- | --- |
@@ -152,6 +154,7 @@ These are local runs on macOS. CI (Linux, Python 3.11) on pull request #6 at `2b
 - With F39, F41 and F47 open, a clean hook result does not prove that a push is free of leaks. A manual run also has F34, F36 and F49.
 - A `.env` value of 2 or 3 characters is found only next to its key on one line, in the usual assignment and fallback forms. A value of 1 character, a switch such as `on` or `no`, a short value in picture or video metadata, and a short path or folder name above the repository are not looked for.
 - Every `*.env` file and copy of one, apart from templates, encrypted files, source, documentation and web pages or drawings, is taken to hold secrets, including one committed on purpose, so a plain value in it blocks pushes that contain that word. Not read: a secrets file named like one of those, such as `prod.env.py` or a plain-text `prod.env.enc`; copies with any other word glued to `.env`, such as `prod.envlocal`; names with no dot before `env` unless the next ending is a backup word, or every ending says where an app runs, so `prod-env-backup`, `prod-env.eu` and `set-env.dev.sh` are not read; and values written as `KEY: value`.
+- Matching uses `casefold()`, so `ß` also matches `ss`. An upper-cased copy of a value with a dotless `ı` is not found. The byte search in binary files uses `lower()`, so a value with an accented capital is not found inside a `.jpg`.
 - A user or host name of 2 or 3 characters is matched as a whole word, so one that is also a code word (`dev`, `app`, `pi`) blocks ordinary text, and the only override is `git push --no-verify`.
 - The hook is local to a clone where it was installed, and `git push --no-verify` skips it. Nothing on the server or in CI repeats the check.
 - The gate now needs `git` 2.36 or newer when there is an unpushed merge; an older one reports "nothing scanned".
