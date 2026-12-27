@@ -4,3 +4,27 @@ __pycache__/
 .pytest_cache/
 out/
 .DS_Store
+
+# Secrets and keys
+.env*
+*.env
+*.env.*
+!.env.example
+!*.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+
+# Local databases
+*.db
+*.sqlite*
+
+# IDE state and build output
+.vscode/
+.idea/
+*.swp
+build/
+dist/

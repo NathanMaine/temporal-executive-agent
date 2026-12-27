@@ -4,11 +4,18 @@ Read this first, then [README.md](README.md). Nothing is half-built.
 
 ## 1. Snapshot Metadata
 
-- **Timestamp (UTC) & Branch:** 2026-12-27T17:11:00Z, `main`.
-- **HEAD Commit SHA & Summary:** code baseline is `cab0c7e281e523a5523f282e3691d6b9f617e07d`, merge of pull request #20 (leak gate compares with `casefold`). The commit that adds this file sits on top of it and changes documentation only.
-- **Working Tree Status:** Clean once that commit is made. The owner asked for it to be committed and pushed straight to `main`, without a pull request.
+- **Timestamp (UTC) & Branch:** 2026-12-27T17:33:44Z, `main`.
+- **HEAD Commit SHA & Summary:** code baseline is `cab0c7e281e523a5523f282e3691d6b9f617e07d`, merge of pull request #20 (leak gate compares with `casefold`). On top of it sit documentation and ignore-rule commits only.
+- **Working Tree Status:** Clean once the commit that carries this file is made.
 
-No stashes, open pull requests or open issues. Local and remote branch `audit/casefold` (`34912ad`) is merged and not yet deleted.
+### Remotes
+
+| Remote | What it is | State |
+| --- | --- | --- |
+| `origin` | Private Forgejo server. **Source of truth.** `main` tracks it and `remote.pushDefault` is `origin`. | Has this commit |
+| `github` | Public GitHub copy. Optional, downstream only. | At `d2837c7`, behind `origin` until the owner asks for a push |
+
+No stashes. Branch `audit/casefold` is deleted. Pull requests #1 to #20 are on `github`; `origin` holds only `main`.
 
 ## 2. Executive State (Where We Left Off)
 
@@ -16,9 +23,11 @@ No stashes, open pull requests or open issues. Local and remote branch `audit/ca
 
 - **Planner** (`src/tea/cli.py`, `loader.py`, `planner.py`): `tea plan` works. Unchanged since commit `01da092`. Tests: `tests/test_contract.py` (91), `tests/test_tea_cli.py` (1).
 - **Leak gate** (`scripts/demo/leak_scan.py`): env file name rules (F51-F57), short values (F35), `casefold` matching (F61), self-test by value (F58). Tests: `tests/test_leak_gate.py` (266).
-- **pre-push hook** (F49): installed in this clone at `.git/hooks/pre-push`. Tests: `tests/test_pre_push.py` (47).
+- **pre-push hook** (F49): installed in this clone at `.git/hooks/pre-push`; it runs for both remotes. Tests: `tests/test_pre_push.py` (47).
 - **Demo capture** (`scripts/demo/run_demo_capture.py`): test step timeout is 1800 s (F59). Not re-run in this pause.
 - **Ordering tests** (F60): title tie-break and undated-first are covered.
+- **Remote move:** `origin` is now the private server, verified level with local `main`.
+- **History audit** of what `github` serves (all refs, at `d2837c7`): no tokens, keys, private IPs or home paths in any file version, commit message, pull request text or picture. One finding, listed in section 4.
 
 All tests above: `python3 -m pytest -q`, 405 passed.
 
@@ -48,7 +57,7 @@ Python 3.12.8 (3.13.7 present, 3.10 and 3.11 absent), pytest 9.0.2, ruff 0.15.2,
 
 ### Results
 
-Run on `cab0c7e` before the documentation edits.
+Run on `cab0c7e`, before the documentation and ignore-rule commits.
 
 | Command | Result |
 | --- | --- |
@@ -59,9 +68,10 @@ Run on `cab0c7e` before the documentation edits.
 | `mypy scripts/demo` | `Found 3 errors in 2 files`: `import-not-found` `leak_scan.py:156`, `assignment` `leak_scan.py:839`, `list-item` `run_demo_capture.py:302`. Not enforced. |
 | `python3 scripts/demo/leak_scan.py --self-test` | `self-test passed: 20 planted patterns, 10 local identifiers, binary files, 6 git and file cases, missing tools` |
 | `python3 scripts/demo/leak_scan.py` | `scanned 21 files, ... 77 OCR frames: 0 findings` |
-| CI on `main` at `cab0c7e` | success (ubuntu, Python 3.11, `pytest -q`) |
 | `make test` on a fresh clone | `405 passed, 96 warnings in 266.19s`, exit 0 |
 | `make run`, README quickstart, on the same clone | both exit 0; sample order `task-2`, `task-1`, `task-3`; a duplicate id exits 1 and writes nothing |
+| CI on `github` `main` at `d2837c7` | success, `405 passed` (ubuntu, Python 3.11) |
+| CI on `origin` at `d2837c7` | **not run**: one job `test` (`ubuntu-latest`) is `waiting` |
 
 pytest may print `PytestWarning: (rm_rf)` about an old `garbage-*` folder in the system temp directory. No file in this repo creates it.
 
@@ -69,26 +79,34 @@ pytest may print `PytestWarning: (rm_rf)` about an old `garbage-*` folder in the
 
 - Required env vars: none. No `.env`, ports, database or model endpoint.
 - The gate reads `USER`/`USERNAME` and `git config user.name`/`user.email`.
-- Network: `make install` downloads from the package index; `git push` and `gh` reach GitHub. `tea` itself is offline.
+- Network: `origin` is reachable on the owner's local network only, over SSH. `gh` talks to `github`. `tea` itself is offline.
+- The `origin` web API needs a token. The project stores none; ask the owner.
 
 ## 4. Known Blockers, Risks & Traps
 
-No blockers. No failing tests.
+No failing tests.
+
+### Blockers
+
+- CI does not run on `origin`. No runner has picked the queued job up. Whether any runner is registered is unknown.
+- Pushing to `github` waits on the owner: every commit carries a personal email address, already public there, and the owner has not said whether that is acceptable.
 
 ### Risks (open findings, details in [AUDIT_AND_PLAN.md](AUDIT_AND_PLAN.md))
 
 - F39: a custom merge driver can hide text from the gate, and the scan runs the driver.
 - F41: only the LFS pointer is scanned.
 - F34, F36: fixed in the hook only; a manual run still has them.
-- F11: CI runs neither lint nor types, and only Python 3.11. The CI run also annotates a Node.js 20 deprecation for `actions/checkout@v4` and `actions/setup-python@v5`.
+- F11: CI runs neither lint nor types, and only Python 3.11. The `github` run also annotates a Node.js 20 deprecation for `actions/checkout@v4` and `actions/setup-python@v5`.
 - Gate gaps: upper-cased copy of a value with a dotless `ı`; accented capital inside a `.jpg`; env names such as `prod.envlocal`, `prod-env-backup`, `prod-env.eu`; `KEY: value` lines.
 
 ### Do Not Touch / Watch Out For
 
 - **Never commit to `main`, push, open or merge a pull request, or delete a branch without the owner asking for that action.** Earlier approval does not carry over.
-- **The gate flags the `origin` URL and the owner's handle** (they contain a local identifier). Keep both out of `README.md`, `docs/`, `scripts/demo/`, commits and untracked files. Write `origin`.
-- The gate reads every untracked file. A stray file can fail it. Run it after adding one.
-- The hook runs the checked-out `leak_scan.py`. Do not push with unreviewed code checked out. Do not use `--no-verify`.
+- **Order of pushes:** `origin` first, always. `github` only when asked, only for a commit already on `origin`, and only after a full-history audit for secrets, private addresses, paths and personal data finds nothing. Never pull from `github` into local or `origin`.
+- The manual gate run counts commits as unpushed against `origin`, so it does not rescan commits that `github` lacks. The hook does when you push to `github`; it is not the full-history audit.
+- **The gate flags both remote URLs and the owner's handle** (they contain a local identifier). Keep them, and any private server address, out of tracked and untracked files and commit messages. Write `origin` and `github`.
+- The gate reads every untracked file that is not ignored. A stray file can fail it. Ignored files are skipped, except env files and anything in `docs/` or `scripts/demo/`.
+- The hook runs the checked-out `leak_scan.py`. Do not push with unreviewed code checked out. Do not use `--no-verify`; the owner approved it once, to seed the empty `origin`.
 - Planted leaks in tests are assembled from parts (`"/Users/" + "somebody"`). Writing them whole trips the gate.
 - `_COPY`, `_STAGE_WORDS`, `_TEMPLATES`, `_NOT_COPIES` in `leak_scan.py`: each branch is deliberate and tested, including what it must not read.
 - `_found` uses `casefold()`; `.env` setting keys keep their case; `scan_bytes` uses `lower()`.
@@ -105,19 +123,21 @@ No blockers. No failing tests.
 
 ### P0
 
-- [ ] **Task #1: CI enforces lint, types and Python 3.10 to 3.13 (F11).**
-  - **Goal:** every push runs `ruff check .`, `mypy src` and `pytest -q` on Python 3.10, 3.11, 3.12 and 3.13.
-  - **Before starting:** work on a branch `audit/ci-matrix`.
-  - **Files to Edit:** `.github/workflows/ci.yml` (matrix with `fail-fast: false`; install `ruff==0.15.2 mypy==1.20.1` in the workflow step, not in `pyproject.toml`). Then `README.md` (Status "CI" row, Quickstart Python sentence, Development "CI runs `pytest` only"), `AUDIT_AND_PLAN.md` (F11 row), this file.
-  - **Acceptance Criteria / Verification Command:** locally `ruff check . && mypy src && python3 -m pytest -q` exits 0. After the owner approves a push and pull request, `gh pr checks <number>` shows four passing jobs.
+- [ ] **Task #1: CI runs on `origin` and enforces lint, types and Python 3.10 to 3.13 (F11).**
+  - **Goal:** every push to `origin` runs `ruff check .`, `mypy src` and `pytest -q` on Python 3.10, 3.11, 3.12 and 3.13.
+  - **Step 1, needs the owner:** check in the `origin` web settings that a runner with the label `ubuntu-latest` is registered and online. Without one, nothing below can be verified there.
+  - **Step 2:** work on a branch `audit/ci-matrix`.
+  - **Files to Edit:** `.github/workflows/ci.yml`, which `origin` also reads (matrix with `fail-fast: false`; install `ruff==0.15.2 mypy==1.20.1` in the workflow step, not in `pyproject.toml`). Then `README.md` (Status "CI" row, Quickstart Python sentence, Development "CI runs `pytest` only"), `AUDIT_AND_PLAN.md` (F11 row), this file.
+  - **Acceptance Criteria / Verification Command:** locally `ruff check . && mypy src && python3 -m pytest -q` exits 0. After the owner approves a push to `origin`, the branch's run on its Actions page shows four passing jobs.
+  - **Unknown:** whether `actions/setup-python@v5` works on the `origin` runner.
   - **If 3.10 fails:** report it. Fixing the code or raising `requires-python` is the owner's choice.
 
 ### P1
 
+- [ ] Owner decision: is the email address on the commits acceptable to leave public? Only then push `main` to `github`.
 - [ ] F39: stop configured merge drivers running during the scan. `scripts/demo/leak_scan.py` (`_changes`, `_commit_diff`), test in `tests/test_leak_gate.py`.
 - [ ] F41: report an added LFS pointer as unread. `scan_changes`.
 - [ ] Move `actions/checkout` and `actions/setup-python` off Node.js 20 (check their current releases).
-- [ ] Owner approval needed: delete merged branch `audit/casefold`, local and on `origin`.
 
 ### P2
 
@@ -134,13 +154,15 @@ You are resuming paused work in this repository. Do not rely on earlier conversa
 1. Read HANDOFF_STATE.md and README.md in full.
 2. Verify the baseline and report any difference from HANDOFF_STATE.md sections 1 and 3:
    git status --short --branch
+   git remote -v
    git log -n 5 --oneline
    python3 -m pytest -q
    ruff check .
    mypy src
-3. Start Task #1 in section 5 immediately: make CI run ruff, mypy src and pytest on Python
-   3.10 to 3.13.
+3. Start Task #1 in section 5 immediately: first ask me to check that the origin server has a
+   CI runner, and meanwhile prepare the Python 3.10 to 3.13 matrix on a local branch.
 
-Rules: do not commit to main, push, open or merge a pull request, or delete a branch unless I
-ask for that action. Read "Do Not Touch / Watch Out For" before editing.
+Rules: origin is the source of truth and github is a downstream mirror. Do not commit to main,
+push, open or merge a pull request, or delete a branch unless I ask for that action. Read
+"Do Not Touch / Watch Out For" before editing.
 ```
